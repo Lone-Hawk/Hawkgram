@@ -47,7 +47,19 @@ PyromodConfig = SimpleNamespace(
     unallowed_click_alert=True,
     unallowed_click_alert_text=("[pyromod] You're not expected to click this button."),
 )
-    
+
+
+def rnd_id() -> int:
+    """A random 64-bit identifier: a message's random_id, an uploaded file's id, a poll's id and the like.
+
+    Telegram keeps one message per random_id, so two senders must never pick the same one. These used to be msg_ids,
+    whose value is the current second plus a counter that restarts every second: the first message any process sent
+    in a given second had the same random_id as every other process's first message in that second, and when two of
+    them landed in the same chat at once (a bot answering a command the moment it was sent) Telegram refused the
+    second with RANDOM_ID_DUPLICATE.
+    """
+    return int.from_bytes(os.urandom(8), "big", signed=True)
+
 
 def get_event_loop() -> asyncio.AbstractEventLoop:
     """Return the running event loop, else the current one, creating and setting a new loop when there's none.

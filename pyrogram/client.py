@@ -61,7 +61,6 @@ from .file_id import FileId, FileType, ThumbnailSource
 from .file_io import PartFile
 from .mime_types import mime_types
 from .parser import Parser
-from .session.internals import MsgId
 
 log = logging.getLogger(__name__)
 
@@ -364,7 +363,7 @@ class Client(Methods):
 
         self.dispatcher = Dispatcher(self)
 
-        self.rnd_id = MsgId
+        self.rnd_id = utils.rnd_id
 
         self.parser = Parser(self)
 

@@ -19,12 +19,16 @@
 """Regression tests for Client methods, with requests and answers going through FakeClient"""
 
 import asyncio
+import time
 from datetime import datetime
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
 
 from pyrogram import errors, raw, types, utils
+from pyrogram.raw.core.primitives import Long
+from pyrogram.session.internals import MsgId
 from .test_layer_229 import FakeClient, USER_ID, BOT_ID, CHANNEL_ID, CHANNEL_RAW_ID, raw_user, updates
 
 T = raw.types
@@ -701,6 +705,37 @@ async def test_send_message_without_random_id_picks_a_new_one_each_time(client):
 
     first, second = (r.random_id for r in client.requests)
     assert first and second and first != second
+
+
+@pytest.mark.asyncio
+async def test_two_processes_sending_in_the_same_second_pick_different_random_ids(client, monkeypatch):
+    # A userbot sends ".ping" and the bot answers within the same second, from another process. random_ids were
+    # msg_ids (the second, then a counter that restarts every second), so the first send of a second had the same
+    # random_id in every process, and the bot's answer was refused with RANDOM_ID_DUPLICATE
+    monkeypatch.setattr(time, "time", lambda: 1_765_000_000.25)
+    client.responses = [sent_short(9), sent_short(10)]
+
+    await client.send_message(USER_ID, ".ping")
+    # The msg_id counter is process-wide: starting it again is how the other process stands
+    monkeypatch.setattr(MsgId, "last_time", 0)
+    monkeypatch.setattr(MsgId, "offset", 0)
+    await client.send_message(USER_ID, "active")
+
+    first, second = (r.random_id for r in client.requests)
+    assert first != second
+
+
+def test_rnd_id_is_a_signed_64_bit_number_that_is_not_derived_from_the_clock(monkeypatch):
+    monkeypatch.setattr(time, "time", lambda: 1_765_000_000.25)
+
+    ids = [utils.rnd_id() for _ in range(10_000)]
+
+    assert len(set(ids)) == len(ids)
+    assert all(-2 ** 63 <= i < 2 ** 63 for i in ids)
+    # Not the clock's second in the upper 32 bits, as a msg_id would be
+    assert sum(i >> 32 == 1_765_000_000 for i in ids) == 0
+    # Valid on the wire as a TL long
+    assert all(Long.read(BytesIO(Long(i))) == i for i in ids[:100])
 
 
 @pytest.mark.asyncio

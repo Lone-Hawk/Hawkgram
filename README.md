@@ -67,6 +67,15 @@ Hawkgram keeps the `pyrogram` import name, so existing code keeps working unchan
 
 ### Changelog
 
+#### Hawkgram 1.3.1: no more RANDOM_ID_DUPLICATE between bots
+
+- **Messages get truly random identifiers.** Each message's `random_id` was made from the current second plus a
+  counter that starts again every second, so the first message every program sent in a given second carried the same
+  number. When two of them reached the same chat at once, such as a bot answering a command the instant it was sent
+  by another bot or userbot, Telegram refused the second one with `RANDOM_ID_DUPLICATE`. Since 1.3.0 that error is
+  no longer retried, so the message was simply lost. Identifiers are now 64 random bits. Your own
+  `random_id` / `random_ids` are used as before.
+
 #### Hawkgram 1.3.0: sends that never go out twice
 
 - **New: `random_id`.** `send_message`, `send_document`, `send_cached_media`, `copy_message` and `Message.copy` (and
