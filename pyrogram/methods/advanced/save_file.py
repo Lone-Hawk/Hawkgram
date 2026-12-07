@@ -32,6 +32,7 @@ from typing import Union, BinaryIO, Callable
 import pyrogram
 from pyrogram import raw, utils
 from pyrogram.file_io import PartFile
+from pyrogram.transfers import PartSender, WorkerPool
 
 log = logging.getLogger(__name__)
 
@@ -136,7 +137,7 @@ class SaveFile:
                 async with progress_lock:
                     uploaded += part_length
 
-                    if errors or not throttle(uploaded >= file_size):
+                    if pool.error is not None or not throttle(uploaded >= file_size):
                         return
 
                     func = functools.partial(progress, uploaded, file_size, *progress_args)
@@ -146,37 +147,39 @@ class SaveFile:
                     else:
                         await self.loop.run_in_executor(self.executor, func)
 
-            async def worker(session):
-                while True:
-                    data = await queue.get()
+            async def upload_part(session, part):
+                chunk = await part_file.read(part_size * part, part_size)
+                expected = min(part_size, file_size - part_size * part)
 
-                    if data is None:
-                        return
+                # Every part but the last must be whole, or Telegram can't put the file together
+                if len(chunk) != expected:
+                    raise ValueError(f"The file changed while it was uploaded: part {part} has {len(chunk)} bytes")
 
-                    # Once a part has failed the upload is failing: the rest are only taken off the queue, so that
-                    # putting parts on it never blocks
-                    if errors:
-                        continue
+                if md5_sum is not None:
+                    # Small files go over one worker, so the parts come in order
+                    md5_sum.update(chunk)
 
-                    rpc, part_length = data
+                if is_big:
+                    rpc = raw.functions.upload.SaveBigFilePart(
+                        file_id=file_id,
+                        file_part=part,
+                        file_total_parts=file_total_parts,
+                        bytes=chunk
+                    )
+                else:
+                    rpc = raw.functions.upload.SaveFilePart(
+                        file_id=file_id,
+                        file_part=part,
+                        bytes=chunk
+                    )
 
-                    try:
-                        await session.invoke(rpc)
+                await send_part(session, rpc)
 
-                        # Progress counts the parts Telegram confirmed. Counted when they were queued, it reached 100%
-                        # before the last parts were sent. An error raised by the callback (StopTransmission) stops the
-                        # upload like a failed part.
-                        if progress and not is_missing_part:
-                            await report_progress(part_length)
-                    except Exception as e:
-                        errors.append(e)
-
-            async def stop_workers():
-                for _ in workers:
-                    await queue.put(None)
-
-                await asyncio.gather(*workers)
-                workers.clear()
+                # Progress counts the parts Telegram confirmed. Counted when they were queued, it reached 100% before
+                # the last parts were sent. An error raised by the callback (StopTransmission) stops the upload like a
+                # failed part.
+                if progress and not is_missing_part:
+                    await report_progress(len(chunk))
 
             part_size = 512 * 1024
 
@@ -204,13 +207,9 @@ class SaveFile:
 
             file_total_parts = int(math.ceil(file_size / part_size))
             is_big = file_size > 10 * 1024 * 1024
-            workers_count = 4 if is_big else 1
             is_missing_part = file_id is not None
             file_id = file_id or self.rnd_id()
             md5_sum = md5() if not is_big and not is_missing_part else None
-            workers = []
-            errors = []
-            queue = asyncio.Queue(1)
             # Parts before file_part count as uploaded, as they did when progress was counted from the part number
             uploaded = part_size * file_part
             progress_lock = asyncio.Lock()
@@ -219,81 +218,53 @@ class SaveFile:
             )
             # Parts are read in a thread, so a slow disk doesn't block the event loop
             part_file = PartFile(fp)
+            # Paced by the client's upload rate; flood waits of a part are waited out (see pyrogram.transfers)
+            send_part = PartSender(self._get_transfer_limiter("upload"), "upload")
+
+            # Media sessions are kept for all transfers (see Client._get_media_session). Speed is limited per
+            # connection, so a whole big file goes over as many as the client allows, two parts at a time on each.
+            # Small files go over one worker, in order, for their MD5 checksum.
+            dc_id = await self.storage.dc_id()
+
+            if is_big and not is_missing_part:
+                connections, workers = self._upload_connections_count(), 2
+            else:
+                connections, workers = 1, 1
+
+            start = file_part if is_missing_part else 0
+            pool = WorkerPool(
+                lambda connection: self._get_media_session(dc_id, connection=connection),
+                connections,
+                workers,
+                start,
+                start + 1 if is_missing_part else file_total_parts,
+                upload_part
+            )
 
             try:
-                # Media sessions are kept for all transfers (see Client._get_media_session). Speed is limited per
-                # connection, so a whole big file goes over as many as the client allows.
-                dc_id = await self.storage.dc_id()
-                connections = self.upload_connections if is_big and not is_missing_part else 1
-
-                for connection in range(connections):
-                    session = await self._get_media_session(dc_id, connection=connection)
-                    workers.extend(self.loop.create_task(worker(session)) for _ in range(workers_count))
-
-                while True:
-                    chunk = await part_file.read(part_size * file_part, part_size)
-
-                    if not chunk:
-                        if not is_big and not is_missing_part:
-                            md5_sum = "".join([hex(i)[2:].zfill(2) for i in md5_sum.digest()])
-                        break
-
-                    if is_big:
-                        rpc = raw.functions.upload.SaveBigFilePart(
-                            file_id=file_id,
-                            file_part=file_part,
-                            file_total_parts=file_total_parts,
-                            bytes=chunk
-                        )
-                    else:
-                        rpc = raw.functions.upload.SaveFilePart(
-                            file_id=file_id,
-                            file_part=file_part,
-                            bytes=chunk
-                        )
-
-                    await queue.put((rpc, len(chunk)))
-
-                    # A part that failed fails the upload. Errors used to be logged and the upload to go on, giving
-                    # a file with missing parts, or None.
-                    if errors:
-                        raise errors[0]
-
-                    if is_missing_part:
-                        break
-
-                    if not is_big and not is_missing_part:
-                        md5_sum.update(chunk)
-
-                    file_part += 1
-
-                # Every part has to be uploaded before the file can be used
-                await stop_workers()
-
-                if errors:
-                    raise errors[0]
-
-                if is_missing_part:
-                    return None
-
-                if is_big:
-                    return raw.types.InputFileBig(
-                        id=file_id,
-                        parts=file_total_parts,
-                        name=file_name,
-
-                    )
-                else:
-                    return raw.types.InputFile(
-                        id=file_id,
-                        parts=file_total_parts,
-                        name=file_name,
-                        md5_checksum=md5_sum
-                    )
+                # A part that failed fails the upload. Errors used to be logged and the upload to go on, giving a file
+                # with missing parts, or None. Every part has to be uploaded before the file can be used.
+                await pool.run()
             finally:
-                await stop_workers()
                 # A read cancelled with the upload may still be running in its thread
                 await part_file.wait()
 
                 if isinstance(path, (str, PurePath)):
                     fp.close()
+
+            if is_missing_part:
+                return None
+
+            if is_big:
+                return raw.types.InputFileBig(
+                    id=file_id,
+                    parts=file_total_parts,
+                    name=file_name
+                )
+            else:
+                return raw.types.InputFile(
+                    id=file_id,
+                    parts=file_total_parts,
+                    name=file_name,
+                    md5_checksum="".join([hex(i)[2:].zfill(2) for i in md5_sum.digest()])
+                )

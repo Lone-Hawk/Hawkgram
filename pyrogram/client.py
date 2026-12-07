@@ -22,11 +22,13 @@ import asyncio
 import functools
 import inspect
 import logging
+import math
 import os
 import platform
 import re
 import sys
 from concurrent.futures.thread import ThreadPoolExecutor
+from contextlib import aclosing
 from datetime import datetime, timedelta
 from hashlib import sha256
 from importlib import import_module
@@ -59,6 +61,7 @@ from .connection.transport import TCPAbridged
 from .dispatcher import Dispatcher
 from .file_id import FileId, FileType, ThumbnailSource
 from .file_io import PartFile
+from .transfers import AdaptiveRateLimiter, ParallelDownload, PartSender, ReadAheadBudget
 from .mime_types import mime_types
 from .parser import Parser
 
@@ -221,11 +224,19 @@ class Client(Methods):
             Defaults to None: called for every chunk.
 
         upload_connections (``int``, *optional*):
-            Number of connections a big upload (over 10 MB) is sent over. Each connection carries four parts at a time
+            Number of connections a big upload (over 10 MB) is sent over. Each connection carries two parts at a time
             and tops out at a few MiB/s, so more of them make uploads faster, especially far from the account's
             datacenter. They are opened by the first big upload and kept until the client stops.
             A value that is too high may result in flood waits or dropped connections.
-            Defaults to 1.
+            Defaults to None: 8 for bots, 12 for users and 14 for premium users.
+
+        download_connections (``int``, *optional*):
+            Number of connections a download whose size is known is fetched over, in chunks of 1 MiB. Each connection
+            carries three chunks at a time (four for premium users). Chunks downloaded to disk are written straight to
+            their place in the file; in-memory downloads and :meth:`~pyrogram.Client.stream_media` get them in order,
+            with at most 64 MiB of chunks fetched ahead (shared by all of them). A chunk that fails, or is shorter than
+            the file's size says, fails the download.
+            Defaults to None: 5, or 6 for premium users.
     """
 
     APP_VERSION = f"Hawkgram {__version__}"
@@ -247,7 +258,18 @@ class Client(Methods):
     UPDATES_WATCHDOG_INTERVAL = 15 * 60
 
     MAX_CONCURRENT_TRANSMISSIONS = 1
-    UPLOAD_CONNECTIONS = 1
+    UPLOAD_CONNECTIONS = None
+    DOWNLOAD_CONNECTIONS = None
+
+    # Requests per second for the parts of uploads (512 KiB each) and the chunks of downloads (1 MiB each) of bots
+    # and users without premium; premium users are not paced. After a flood wait the rate is halved, then it grows
+    # back while parts go through (see pyrogram.transfers.AdaptiveRateLimiter).
+    TRANSFER_RATES = {
+        "upload": {"bot": 40, "user": 30},
+        "download": {"bot": 40, "user": 20},
+    }
+    # Chunks of in-memory downloads and streams fetched ahead of the one being read, in bytes, shared by all of them
+    READ_AHEAD_BUDGET = 64 * 1024 * 1024
     MAX_CACHE_SIZE = 10000
 
     mimetypes = MimeTypes()
@@ -291,7 +313,8 @@ class Client(Methods):
         max_message_cache_size: int = MAX_CACHE_SIZE,
         max_business_user_connection_cache_size: int = MAX_CACHE_SIZE,
         progress_interval: Optional[float] = None,
-        upload_connections: int = UPLOAD_CONNECTIONS
+        upload_connections: Optional[int] = UPLOAD_CONNECTIONS,
+        download_connections: Optional[int] = DOWNLOAD_CONNECTIONS
     ):
         super().__init__()
 
@@ -329,10 +352,13 @@ class Client(Methods):
         # Checked here, so a wrong value fails at once instead of at the first transfer
         self.progress_interval = utils.ProgressThrottle(progress_interval).interval
 
-        if upload_connections < 1:
-            raise ValueError("upload_connections must be at least 1")
+        for parameter, value in (("upload_connections", upload_connections),
+                                 ("download_connections", download_connections)):
+            if value is not None and value < 1:
+                raise ValueError(f"{parameter} must be None or at least 1")
 
         self.upload_connections = upload_connections
+        self.download_connections = download_connections
         self.client_platform = client_platform
         self.max_message_cache_size = max_message_cache_size
         self.max_message_cache_size = max_message_cache_size
@@ -374,6 +400,9 @@ class Client(Methods):
 
         self.save_file_semaphore = asyncio.Semaphore(self.max_concurrent_transmissions)
         self.get_file_semaphore = asyncio.Semaphore(self.max_concurrent_transmissions)
+
+        self.transfer_limiters = {}
+        self.read_ahead_budget = ReadAheadBudget(self.READ_AHEAD_BUDGET)
 
         self.is_connected = None
         self.is_initialized = None
@@ -1171,11 +1200,18 @@ class Client(Methods):
         part_file = PartFile(file)
 
         try:
-            offset = 0
+            async with self.get_file_semaphore:
+                # On disk, the chunks of a parallel download are written straight to their place in the file, and
+                # none of them is yielded here
+                chunks = self._iter_file(
+                    file_id, file_size, 0, 0, progress, progress_args, part_file=None if in_memory else part_file
+                )
+                position = 0
 
-            async for chunk in self.get_file(file_id, file_size, 0, 0, progress, progress_args):
-                await part_file.write(offset, chunk)
-                offset += len(chunk)
+                async with aclosing(chunks):
+                    async for chunk in chunks:
+                        await part_file.write(position, chunk)
+                        position += len(chunk)
         except BaseException as e:
             if not in_memory:
                 # A write cancelled with the download may still be running in its thread
@@ -1214,13 +1250,21 @@ class Client(Methods):
         Creating one per file meant a new connection each time and, for another DC, a new auth key exchange and an
         exported and imported authorization for every single download.
 
-        A *connection* above 0 is one of the extra sessions of a big upload (see upload_connections).
+        A *connection* above 0 is one of the extra sessions of a big upload or a parallel download (see
+        upload_connections and download_connections). To another DC, they use the auth key of the first one, which
+        holds the imported authorization.
         """
         key = ("cdn", dc_id) if is_cdn else (dc_id, connection) if connection else dc_id
         session = self.media_sessions.get(key)
 
         if session is not None:
             return session
+
+        # Got before taking the lock, which creating it takes too
+        first = None
+
+        if connection and not is_cdn and dc_id != await self.storage.dc_id():
+            first = await self._get_media_session(dc_id)
 
         async with self.media_sessions_lock:
             # Another task may have created it while this one was waiting for the lock
@@ -1232,17 +1276,20 @@ class Client(Methods):
             test_mode = await self.storage.test_mode()
             is_own_dc = not is_cdn and dc_id == await self.storage.dc_id()
 
-            session = Session(
-                self, dc_id,
-                await self.storage.auth_key() if is_own_dc else await Auth(self, dc_id, test_mode).create(),
-                test_mode, is_media=True, is_cdn=is_cdn
-            )
+            if first is not None:
+                auth_key = first.auth_key
+            elif is_own_dc:
+                auth_key = await self.storage.auth_key()
+            else:
+                auth_key = await Auth(self, dc_id, test_mode).create()
+
+            session = Session(self, dc_id, auth_key, test_mode, is_media=True, is_cdn=is_cdn)
 
             await session.start()
 
             try:
-                # CDN DCs don't need an authorization, other DCs need the account's
-                if not is_own_dc and not is_cdn:
+                # CDN DCs don't need an authorization, other DCs need the account's (once per auth key)
+                if not is_own_dc and not is_cdn and first is None:
                     for _ in range(3):
                         exported_auth = await self.invoke(raw.functions.auth.ExportAuthorization(dc_id=dc_id))
 
@@ -1268,6 +1315,91 @@ class Client(Methods):
 
             return session
 
+    def _upload_connections_count(self) -> int:
+        """Connections of a big upload: upload_connections, or by default 8 for bots, 12 for users, 14 for premium."""
+        if self.upload_connections:
+            return self.upload_connections
+
+        if getattr(self.me, "is_bot", False):
+            return 8
+
+        return 14 if getattr(self.me, "is_premium", False) else 12
+
+    def _download_pool_size(self) -> Tuple[int, int]:
+        """Connections and requests on each of a parallel download: 5 x 3, or 6 x 4 for premium users."""
+        is_premium = bool(getattr(self.me, "is_premium", False))
+
+        return self.download_connections or (6 if is_premium else 5), 4 if is_premium else 3
+
+    def _get_transfer_limiter(self, direction: str) -> AdaptiveRateLimiter:
+        """The rate limiter shared by all uploads ("upload") or downloads ("download") of the client."""
+        rates = self.TRANSFER_RATES[direction]
+
+        if getattr(self.me, "is_bot", False):
+            rate = rates["bot"]
+        elif getattr(self.me, "is_premium", False):
+            rate = None
+        else:
+            rate = rates["user"]
+
+        limiter = self.transfer_limiters.get(direction)
+
+        if limiter is None:
+            limiter = self.transfer_limiters[direction] = AdaptiveRateLimiter(rate)
+        else:
+            limiter.set_max_rate(rate)
+
+        return limiter
+
+    async def _call_progress(self, progress: Callable, *args):
+        func = functools.partial(progress, *args)
+
+        if inspect.iscoroutinefunction(progress):
+            await func()
+        else:
+            await self.loop.run_in_executor(self.executor, func)
+
+    @staticmethod
+    def _file_location(file_id: FileId):
+        file_type = file_id.file_type
+
+        if file_type == FileType.CHAT_PHOTO:
+            if file_id.chat_id > 0:
+                peer = raw.types.InputPeerUser(
+                    user_id=file_id.chat_id,
+                    access_hash=file_id.chat_access_hash
+                )
+            else:
+                if file_id.chat_access_hash == 0:
+                    peer = raw.types.InputPeerChat(
+                        chat_id=-file_id.chat_id
+                    )
+                else:
+                    peer = raw.types.InputPeerChannel(
+                        channel_id=utils.get_channel_id(file_id.chat_id),
+                        access_hash=file_id.chat_access_hash
+                    )
+
+            return raw.types.InputPeerPhotoFileLocation(
+                peer=peer,
+                photo_id=file_id.media_id,
+                big=file_id.thumbnail_source == ThumbnailSource.CHAT_PHOTO_BIG
+            )
+        elif file_type == FileType.PHOTO:
+            return raw.types.InputPhotoFileLocation(
+                id=file_id.media_id,
+                access_hash=file_id.access_hash,
+                file_reference=file_id.file_reference,
+                thumb_size=file_id.thumbnail_size
+            )
+        else:
+            return raw.types.InputDocumentFileLocation(
+                id=file_id.media_id,
+                access_hash=file_id.access_hash,
+                file_reference=file_id.file_reference,
+                thumb_size=file_id.thumbnail_size
+            )
+
     async def get_file(
         self,
         file_id: FileId,
@@ -1278,214 +1410,247 @@ class Client(Methods):
         progress_args: tuple = ()
     ) -> Optional[AsyncGenerator[bytes, None]]:
         async with self.get_file_semaphore:
-            file_type = file_id.file_type
+            chunks = self._iter_file(file_id, file_size, limit, offset, progress, progress_args)
 
-            if file_type == FileType.CHAT_PHOTO:
-                if file_id.chat_id > 0:
-                    peer = raw.types.InputPeerUser(
-                        user_id=file_id.chat_id,
-                        access_hash=file_id.chat_access_hash
-                    )
-                else:
-                    if file_id.chat_access_hash == 0:
-                        peer = raw.types.InputPeerChat(
-                            chat_id=-file_id.chat_id
-                        )
-                    else:
-                        peer = raw.types.InputPeerChannel(
-                            channel_id=utils.get_channel_id(file_id.chat_id),
-                            access_hash=file_id.chat_access_hash
-                        )
-
-                location = raw.types.InputPeerPhotoFileLocation(
-                    peer=peer,
-                    photo_id=file_id.media_id,
-                    big=file_id.thumbnail_source == ThumbnailSource.CHAT_PHOTO_BIG
-                )
-            elif file_type == FileType.PHOTO:
-                location = raw.types.InputPhotoFileLocation(
-                    id=file_id.media_id,
-                    access_hash=file_id.access_hash,
-                    file_reference=file_id.file_reference,
-                    thumb_size=file_id.thumbnail_size
-                )
-            else:
-                location = raw.types.InputDocumentFileLocation(
-                    id=file_id.media_id,
-                    access_hash=file_id.access_hash,
-                    file_reference=file_id.file_reference,
-                    thumb_size=file_id.thumbnail_size
-                )
-
-            current = 0
-            total = abs(limit) or (1 << 31) - 1
-            chunk_size = 1024 * 1024
-            offset_bytes = abs(offset) * chunk_size
-            throttle = utils.ProgressThrottle(self.progress_interval)
-            # Unknown, like 0: media built by hand have file_size=None, which the comparisons below can't take
-            # ("0 < None" raised TypeError for every download of such media, with or without a progress callback)
-            file_size = file_size or 0
-
-            dc_id = file_id.dc_id
-
-            # One media session per DC is kept for all transfers (see _get_media_session)
-            session = await self._get_media_session(dc_id)
-
-            # Errors are raised, not logged and swallowed: ending the generator early would make a failed download,
-            # or a CDN chunk that failed its hash check, look like a complete (truncated) file to the caller
-            r = await session.invoke(
-                raw.functions.upload.GetFile(
-                    location=location,
-                    offset=offset_bytes,
-                    limit=chunk_size
-                ),
-                sleep_threshold=30
-            )
-
-            if isinstance(r, raw.types.upload.File):
-                while True:
-                    chunk = r.bytes
-
+            # Closed at once when the caller stops reading, which stops the requests of a parallel download
+            async with aclosing(chunks):
+                async for chunk in chunks:
                     yield chunk
 
+    async def _iter_file(
+        self,
+        file_id: FileId,
+        file_size: int,
+        limit: int,
+        offset: int,
+        progress: Callable,
+        progress_args: tuple,
+        part_file: Optional[PartFile] = None
+    ) -> AsyncGenerator[bytes, None]:
+        """Yield the chunks of a file in order (see get_file).
+
+        A file whose size is known and that has more than one chunk to download is fetched over several connections
+        (see download_connections). With a *part_file* its chunks are then written straight to their place in it, and
+        none of them is yielded.
+        """
+        location = self._file_location(file_id)
+        current = 0
+        total = abs(limit) or (1 << 31) - 1
+        chunk_size = 1024 * 1024
+        offset_bytes = abs(offset) * chunk_size
+        throttle = utils.ProgressThrottle(self.progress_interval)
+        # Unknown, like 0: media built by hand have file_size=None, which the comparisons below can't take
+        # ("0 < None" raised TypeError for every download of such media, with or without a progress callback)
+        file_size = file_size or 0
+
+        async def report_progress(is_last: bool):
+            # The last chunk is always reported when progress callbacks are throttled
+            if progress and throttle(is_last):
+                await self._call_progress(
+                    progress, min(offset_bytes, file_size) if file_size != 0 else offset_bytes, file_size,
+                    *progress_args
+                )
+
+        dc_id = file_id.dc_id
+
+        # One media session per DC is kept for all transfers (see _get_media_session)
+        session = await self._get_media_session(dc_id)
+        # Paced by the client's download rate; flood waits of a chunk are waited out (see pyrogram.transfers)
+        send_chunk = PartSender(self._get_transfer_limiter("download"), "download")
+
+        # Errors are raised, not logged and swallowed: ending the generator early would make a failed download,
+        # or a CDN chunk that failed its hash check, look like a complete (truncated) file to the caller
+        r = await send_chunk(
+            session,
+            raw.functions.upload.GetFile(
+                location=location,
+                offset=offset_bytes,
+                limit=chunk_size
+            )
+        )
+
+        if isinstance(r, raw.types.upload.File):
+            start = offset_bytes // chunk_size
+            end = min(math.ceil(file_size / chunk_size), start + total)
+
+            if end - start > 1:
+                # The first chunk came over the first connection, the others come over several at once
+                if len(r.bytes) != chunk_size:
+                    raise ValueError(
+                        f"Telegram sent {len(r.bytes)} bytes at offset {offset_bytes} instead of {chunk_size}: the "
+                        f"download is incomplete"
+                    )
+
+                connections, workers = self._download_pool_size()
+                download_args = dict(
+                    open_connection=lambda connection: self._get_media_session(dc_id, connection=connection),
+                    connections=connections,
+                    workers=workers,
+                    location=location,
+                    file_size=file_size,
+                    start=start + 1,
+                    end=end,
+                    chunk_size=chunk_size,
+                    sender=send_chunk
+                )
+
+                if part_file is not None:
+                    first_byte = offset_bytes
+                    size = min(end * chunk_size, file_size) - first_byte
+                    written = 0
+                    progress_lock = asyncio.Lock()
+
+                    async def write(index: int, data: bytes):
+                        nonlocal written, offset_bytes
+
+                        await part_file.write(index * chunk_size - first_byte, data)
+
+                        # Chunks arrive out of order: the bytes written so far are reported, one callback at a time
+                        async with progress_lock:
+                            written += len(data)
+                            offset_bytes = first_byte + written
+                            await report_progress(written >= size)
+
+                    # Holes are never saved: every chunk must be written, or the download fails (see ParallelDownload)
+                    await part_file.truncate(size)
+                    await write(start, r.bytes)
+                    await ParallelDownload(**download_args, deliver=write).run()
+                    return
+
+                download = ParallelDownload(**download_args, budget=self.read_ahead_budget)
+                # The next chunks are fetched while the reader has the first one
+                download.begin()
+
+                try:
+                    yield r.bytes
                     current += 1
                     offset_bytes += chunk_size
+                    await report_progress(False)
 
-                    # The last chunk is always reported when progress callbacks are throttled
-                    is_last = len(chunk) < chunk_size or current >= total or 0 < file_size <= offset_bytes
+                    async with aclosing(download.ordered()) as chunks:
+                        async for chunk in chunks:
+                            yield chunk
+                            current += 1
+                            offset_bytes += chunk_size
+                            await report_progress(current >= total or file_size <= offset_bytes)
+                finally:
+                    await download.close()
 
-                    if progress and throttle(is_last):
-                        func = functools.partial(
-                            progress,
-                            min(offset_bytes, file_size)
-                            if file_size != 0
-                            else offset_bytes,
-                            file_size,
-                            *progress_args
-                        )
+                return
 
-                        if inspect.iscoroutinefunction(progress):
-                            await func()
-                        else:
-                            await self.loop.run_in_executor(self.executor, func)
+            while True:
+                chunk = r.bytes
 
-                    if len(chunk) < chunk_size or current >= total:
-                        break
+                yield chunk
 
-                    r = await session.invoke(
-                        raw.functions.upload.GetFile(
-                            location=location,
-                            offset=offset_bytes,
-                            limit=chunk_size
-                        ),
-                        sleep_threshold=30
+                current += 1
+                offset_bytes += chunk_size
+
+                await report_progress(len(chunk) < chunk_size or current >= total or 0 < file_size <= offset_bytes)
+
+                if len(chunk) < chunk_size or current >= total:
+                    break
+
+                r = await send_chunk(
+                    session,
+                    raw.functions.upload.GetFile(
+                        location=location,
+                        offset=offset_bytes,
+                        limit=chunk_size
                     )
+                )
 
-            elif isinstance(r, raw.types.upload.FileCdnRedirect):
-                cdn_session = await self._get_media_session(r.dc_id, is_cdn=True)
-                # Hashes of the file's parts by offset, starting with those that come with the redirect
-                cdn_hashes = {h.offset: h for h in r.file_hashes}
+        elif isinstance(r, raw.types.upload.FileCdnRedirect):
+            cdn_session = await self._get_media_session(r.dc_id, is_cdn=True)
+            # Hashes of the file's parts by offset, starting with those that come with the redirect
+            cdn_hashes = {h.offset: h for h in r.file_hashes}
 
-                while True:
-                    r2 = await cdn_session.invoke(
-                        raw.functions.upload.GetCdnFile(
+            while True:
+                r2 = await cdn_session.invoke(
+                    raw.functions.upload.GetCdnFile(
+                        file_token=r.file_token,
+                        offset=offset_bytes,
+                        limit=chunk_size
+                    )
+                )
+
+                if isinstance(r2, raw.types.upload.CdnFileReuploadNeeded):
+                    # An error is raised, e.g. VolumeLocNotFound when the file can't be put back on the CDN: it
+                    # used to end the download quietly, so what had been fetched looked like the whole file
+                    await session.invoke(
+                        raw.functions.upload.ReuploadCdnFile(
                             file_token=r.file_token,
-                            offset=offset_bytes,
-                            limit=chunk_size
+                            request_token=r2.request_token
                         )
                     )
 
-                    if isinstance(r2, raw.types.upload.CdnFileReuploadNeeded):
-                        # An error is raised, e.g. VolumeLocNotFound when the file can't be put back on the CDN: it
-                        # used to end the download quietly, so what had been fetched looked like the whole file
-                        await session.invoke(
-                            raw.functions.upload.ReuploadCdnFile(
+                    continue
+
+                chunk = r2.bytes
+
+                # https://core.telegram.org/cdn#decrypting-files
+                decrypted_chunk = aes.ctr256_decrypt(
+                    chunk,
+                    r.encryption_key,
+                    bytearray(
+                        r.encryption_iv[:-4]
+                        + (offset_bytes // 16).to_bytes(4, "big")
+                    )
+                )
+
+                # https://core.telegram.org/cdn#verifying-files
+                # Every byte must be covered by a hash from the main DC, found by its offset: only the hashes
+                # that came back used to be checked, so parts without one (or all of the chunk, with no hashes
+                # at all) were accepted from the CDN unverified.
+                position = offset_bytes
+
+                while position < offset_bytes + len(decrypted_chunk):
+                    h = cdn_hashes.pop(position, None)
+
+                    if h is None:
+                        hashes = await session.invoke(
+                            raw.functions.upload.GetCdnFileHashes(
                                 file_token=r.file_token,
-                                request_token=r2.request_token
+                                offset=position
                             )
                         )
 
-                        continue
-
-                    chunk = r2.bytes
-
-                    # https://core.telegram.org/cdn#decrypting-files
-                    decrypted_chunk = aes.ctr256_decrypt(
-                        chunk,
-                        r.encryption_key,
-                        bytearray(
-                            r.encryption_iv[:-4]
-                            + (offset_bytes // 16).to_bytes(4, "big")
-                        )
-                    )
-
-                    # https://core.telegram.org/cdn#verifying-files
-                    # Every byte must be covered by a hash from the main DC, found by its offset: only the hashes
-                    # that came back used to be checked, so parts without one (or all of the chunk, with no hashes
-                    # at all) were accepted from the CDN unverified.
-                    position = offset_bytes
-
-                    while position < offset_bytes + len(decrypted_chunk):
+                        cdn_hashes.update((i.offset, i) for i in hashes if i.offset >= position)
                         h = cdn_hashes.pop(position, None)
 
-                        if h is None:
-                            hashes = await session.invoke(
-                                raw.functions.upload.GetCdnFileHashes(
-                                    file_token=r.file_token,
-                                    offset=position
-                                )
-                            )
+                    CDNFileHashMismatch.check(
+                        h is not None and h.limit > 0,
+                        "a hash is given for every part of the file"
+                    )
 
-                            cdn_hashes.update((i.offset, i) for i in hashes if i.offset >= position)
-                            h = cdn_hashes.pop(position, None)
+                    cdn_chunk = decrypted_chunk[position - offset_bytes:position - offset_bytes + h.limit]
+                    CDNFileHashMismatch.check(
+                        h.hash == sha256(cdn_chunk).digest(),
+                        "h.hash == sha256(cdn_chunk).digest()"
+                    )
 
-                        CDNFileHashMismatch.check(
-                            h is not None and h.limit > 0,
-                            "a hash is given for every part of the file"
-                        )
+                    position += h.limit
 
-                        cdn_chunk = decrypted_chunk[position - offset_bytes:position - offset_bytes + h.limit]
-                        CDNFileHashMismatch.check(
-                            h.hash == sha256(cdn_chunk).digest(),
-                            "h.hash == sha256(cdn_chunk).digest()"
-                        )
+                # A short chunk ends the file. The CDN could end it early at a part boundary, where every part
+                # it sent still matches its hash: the file must be as long as Telegram says (when the size is
+                # known), and no hash may be left for a part after the end.
+                if len(chunk) < chunk_size:
+                    end = offset_bytes + len(chunk)
 
-                        position += h.limit
+                    CDNFileHashMismatch.check(
+                        end >= (file_size or 0) and not any(offset >= end for offset in cdn_hashes),
+                        "the CDN sent the whole file"
+                    )
 
-                    # A short chunk ends the file. The CDN could end it early at a part boundary, where every part
-                    # it sent still matches its hash: the file must be as long as Telegram says (when the size is
-                    # known), and no hash may be left for a part after the end.
-                    if len(chunk) < chunk_size:
-                        end = offset_bytes + len(chunk)
+                yield decrypted_chunk
 
-                        CDNFileHashMismatch.check(
-                            end >= (file_size or 0) and not any(offset >= end for offset in cdn_hashes),
-                            "the CDN sent the whole file"
-                        )
+                current += 1
+                offset_bytes += chunk_size
 
-                    yield decrypted_chunk
+                await report_progress(len(chunk) < chunk_size or current >= total or 0 < file_size <= offset_bytes)
 
-                    current += 1
-                    offset_bytes += chunk_size
-
-                    # The last chunk is always reported when progress callbacks are throttled
-                    is_last = len(chunk) < chunk_size or current >= total or 0 < file_size <= offset_bytes
-
-                    if progress and throttle(is_last):
-                        func = functools.partial(
-                            progress,
-                            min(offset_bytes, file_size) if file_size != 0 else offset_bytes,
-                            file_size,
-                            *progress_args
-                        )
-
-                        if inspect.iscoroutinefunction(progress):
-                            await func()
-                        else:
-                            await self.loop.run_in_executor(self.executor, func)
-
-                    if len(chunk) < chunk_size or current >= total:
-                        break
+                if len(chunk) < chunk_size or current >= total:
+                    break
 
     def guess_mime_type(self, filename: str) -> Optional[str]:
         return self.mimetypes.guess_type(filename)[0]

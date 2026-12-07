@@ -270,8 +270,9 @@ async def test_big_upload_sends_every_part(setup):
     uploaded = await setup.client.save_file(BytesIO(bytes(11 * 1024 * 1024)))
 
     assert isinstance(uploaded, T.InputFileBig) and uploaded.parts == 22
-    (session,) = setup.sessions
-    assert uploaded_parts(session) == list(range(22))
+    # Two parts at a time on each connection: 11 of the 12 a user gets are enough for 22 parts
+    assert len(setup.sessions) == 11
+    assert sorted(part for session in setup.sessions for part in uploaded_parts(session)) == list(range(22))
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -354,16 +355,47 @@ async def test_failed_part_on_any_connection_fails_the_upload(setup):
         await setup.client.save_file(BytesIO(bytes(BIG_FILE)))
 
 
-def test_upload_connections_default_to_one(tmp_path):
+@pytest.mark.parametrize("me, upload, download", [
+    (SimpleNamespace(is_bot=True, is_premium=False), 8, (5, 3)),
+    (SimpleNamespace(is_bot=False, is_premium=False), 12, (5, 3)),
+    (SimpleNamespace(is_bot=False, is_premium=True), 14, (6, 4)),
+    (None, 12, (5, 3)),
+], ids=["bot", "user", "premium", "not-started"])
+def test_transfer_connections_default_to_the_account_type(tmp_path, me, upload, download):
     client = pyrogram.Client("media", api_id=1, api_hash="0" * 32, in_memory=True, workdir=str(tmp_path))
+    client.me = me
 
-    assert client.upload_connections == 1
+    assert client.upload_connections is None and client.download_connections is None
+    assert client._upload_connections_count() == upload
+    assert client._download_pool_size() == download
 
 
+def test_transfer_connections_can_be_set(tmp_path):
+    client = pyrogram.Client("media", api_id=1, api_hash="0" * 32, in_memory=True, workdir=str(tmp_path),
+                             upload_connections=3, download_connections=2)
+    client.me = SimpleNamespace(is_bot=True, is_premium=False)
+
+    assert client._upload_connections_count() == 3
+    assert client._download_pool_size() == (2, 3)
+
+
+@pytest.mark.asyncio
+async def test_extra_connections_to_another_dc_share_the_first_ones_authorization(setup):
+    # Each would otherwise make an auth key of its own and import the account's authorization into it
+    sessions = [await setup.client._get_media_session(OTHER_DC, connection=c) for c in range(4)]
+
+    assert len(set(map(id, sessions))) == 4 and sessions == setup.sessions
+    assert setup.auth_keys_created == 1 and setup.exports == 1
+    assert len({s.auth_key for s in sessions}) == 1 and all(s.dc_id == OTHER_DC and s.started for s in sessions)
+    assert sum(isinstance(r, raw.functions.auth.ImportAuthorization) for s in sessions for r in s.requests) == 1
+    # Kept like the first one
+    assert await setup.client._get_media_session(OTHER_DC, connection=3) is sessions[3]
+
+
+@pytest.mark.parametrize("parameter", ["upload_connections", "download_connections"])
 @pytest.mark.parametrize("connections", [0, -1])
-def test_invalid_upload_connections_are_refused(tmp_path, connections):
+def test_invalid_transfer_connections_are_refused(tmp_path, parameter, connections):
     with pytest.raises(ValueError):
         pyrogram.Client(
-            "media", api_id=1, api_hash="0" * 32, in_memory=True, workdir=str(tmp_path),
-            upload_connections=connections
+            "media", api_id=1, api_hash="0" * 32, in_memory=True, workdir=str(tmp_path), **{parameter: connections}
         )

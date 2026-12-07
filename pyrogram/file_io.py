@@ -107,6 +107,15 @@ class PartFile:
             view = view[written:]
             offset += written
 
+    def truncate_sync(self, size: int) -> None:
+        """Make the file *size* bytes long, e.g. before writing its parts in any order."""
+        if self.fd is None:
+            with self.lock:
+                self.file.truncate(size)
+            return
+
+        os.ftruncate(self.fd, size)
+
     async def _run(self, func, *args):
         future = asyncio.get_running_loop().run_in_executor(self.executor, func, *args)
         self.pending.add(future)
@@ -120,6 +129,9 @@ class PartFile:
 
     async def write(self, offset: int, data: bytes) -> None:
         await self._run(self.write_sync, offset, data)
+
+    async def truncate(self, size: int) -> None:
+        await self._run(self.truncate_sync, size)
 
     async def wait(self) -> None:
         """Wait for the reads and writes still running in a thread, e.g. after a cancelled transfer.

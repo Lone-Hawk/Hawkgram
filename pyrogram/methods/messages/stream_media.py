@@ -19,6 +19,7 @@
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
 import math
+from contextlib import aclosing
 from typing import Union, Optional, BinaryIO
 
 import pyrogram
@@ -104,5 +105,9 @@ class StreamMedia:
             chunks = math.ceil(file_size / 1024 / 1024)
             offset += chunks
 
-        async for chunk in self.get_file(file_id_obj, file_size, limit, offset):
-            yield chunk
+        chunks = self.get_file(file_id_obj, file_size, limit, offset)
+
+        # Closed as soon as this generator is, which stops the requests of a parallel download at once
+        async with aclosing(chunks):
+            async for chunk in chunks:
+                yield chunk

@@ -431,6 +431,11 @@ class Session:
             except OSError as e:
                 self.results.pop(msg_id, None)
                 raise e
+        except asyncio.CancelledError:
+            # A cancelled request (e.g. a part of a failed transfer, whose other parts are cancelled) leaves nothing
+            # waiting for its answer behind
+            self.results.pop(msg_id, None)
+            raise
         finally:
             turn.done()
 
@@ -439,6 +444,9 @@ class Session:
                 await asyncio.wait_for(self.results[msg_id].event.wait(), timeout)
             except asyncio.TimeoutError:
                 pass
+            except asyncio.CancelledError:
+                self.results.pop(msg_id, None)
+                raise
 
             result = self.results.pop(msg_id).value
 

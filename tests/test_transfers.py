@@ -426,11 +426,8 @@ async def test_upload_progress_interval_defaults_to_the_clients(client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("interval, expected", [
-    (None, [CHUNK_SIZE, 2 * CHUNK_SIZE, 2 * CHUNK_SIZE + 10]),
-    (3600, [CHUNK_SIZE, 2 * CHUNK_SIZE + 10]),
-])
-async def test_download_progress_interval(client, tmp_path, interval, expected):
+@pytest.mark.parametrize("interval, calls", [(None, 3), (3600, 2)])
+async def test_download_progress_interval(client, tmp_path, interval, calls):
     data = os.urandom(2 * CHUNK_SIZE + 10)
     use_session(client, FakeMediaSession(data))
     client.progress_interval = interval
@@ -439,7 +436,11 @@ async def test_download_progress_interval(client, tmp_path, interval, expected):
     packet = (document_file_id(), str(tmp_path), "video.mp4", False, len(data), progress.callback, ())
     await client.handle_download(packet)
 
-    assert progress.currents == expected
+    # The first chunk comes alone; the others are written as they arrive, so the short last one may come before the
+    # second, and the bytes written so far are reported
+    assert len(progress.calls) == calls
+    assert progress.currents[0] == CHUNK_SIZE and progress.currents[-1] == len(data)
+    assert progress.currents == sorted(set(progress.currents))
 
 
 @pytest.mark.asyncio

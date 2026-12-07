@@ -369,3 +369,29 @@ async def test_a_used_random_id_is_not_sent_again():
         await session.invoke(query)
 
     assert sent == [query]
+
+
+class UnansweringConnection:
+    """Sends requests and never answers them"""
+
+    async def send(self, payload):
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_request_leaves_nothing_waiting_for_its_answer():
+    # Parts of a failed transfer are cancelled: each left its entry in session.results for good
+    session = Session(client=None, dc_id=2, auth_key=os.urandom(256), test_mode=False)
+    session.connection = UnansweringConnection()
+
+    request = asyncio.create_task(session.send(raw.functions.Ping(ping_id=1)))
+
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+    assert len(session.results) == 1
+
+    request.cancel()
+    await asyncio.gather(request, return_exceptions=True)
+
+    assert session.results == {}

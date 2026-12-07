@@ -67,6 +67,23 @@ Hawkgram keeps the `pyrogram` import name, so existing code keeps working unchan
 
 ### Changelog
 
+#### Hawkgram 1.4.0: faster downloads, uploads and flood waits that don't fail them
+
+- **Big uploads use many connections by default.** Uploads over 10 MB now go over 8 connections for bots, 12 for
+  users and 14 for premium users, two parts at a time on each. Before, `upload_connections` had to be set and
+  defaulted to 1. You can still set it to any number.
+- **Downloads go over several connections.** A file whose size is known is fetched in 1 MiB chunks over 5
+  connections, three chunks at a time on each (6 connections with four each for premium users), so 15 to 24
+  requests at once. Set `Client(download_connections=N)` to change the number of connections. Downloads to disk write
+  each chunk straight to its place in the file. In-memory downloads and `stream_media` still get the chunks in order,
+  with at most 64 MiB fetched ahead of the reader, shared by all of them. A chunk that fails, or is shorter or longer
+  than the file's size says, fails the download, so a file with holes is never saved.
+- **Flood waits no longer fail a transfer.** A part or chunk that gets a flood wait waits it out and is sent again
+  (up to 16 times, for waits of up to 5 minutes), instead of failing the whole transfer whenever Telegram asked for
+  more than 10 seconds. Bots and users without premium are paced to a set number of requests per second. After a
+  flood wait the pace slows down, then speeds back up while parts go through. A transfer during which nothing went
+  through for 15 minutes is ended with `TimeoutError`.
+
 #### Hawkgram 1.3.1: no more RANDOM_ID_DUPLICATE between bots
 
 - **Messages get truly random identifiers.** Each message's `random_id` was made from the current second plus a

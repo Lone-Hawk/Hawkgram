@@ -1,0 +1,35 @@
+#  Hawkgram - Telegram MTProto API Client Library for Python
+#  Copyright (C) 2026-present Lone Hawk <https://github.com/Lone-Hawk>
+#
+#  This file is part of Hawkgram.
+#
+#  Hawkgram is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU Lesser General Public License as published
+#  by the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+#
+#  Hawkgram is distributed in the hope that it will be useful,
+#  but WITHOUT ANY WARRANTY; without even the implied warranty of
+#  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#  GNU Lesser General Public License for more details.
+#
+#  You should have received a copy of the GNU Lesser General Public License
+#  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
+
+"""Uploads and downloads: file I/O in threads and progress reporting"""
+
+import pytest
+
+import pyrogram
+
+
+@pytest.fixture(autouse=True)
+def unpaced_transfers(monkeypatch):
+    """Uploads and downloads are not paced in tests: big transfers would take a second each.
+
+    Pacing is tested with a fake clock in test_parallel_transfers.py.
+    """
+    monkeypatch.setattr(pyrogram.Client, "TRANSFER_RATES", {
+        "upload": {"bot": None, "user": None},
+        "download": {"bot": None, "user": None},
+    })
