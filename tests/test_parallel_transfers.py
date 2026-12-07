@@ -184,7 +184,8 @@ def document_file_id():
 async def test_big_upload_connections_depend_on_the_account(client, me, upload_connections, expected):
     client.me = me
     client.upload_connections = upload_connections
-    server = serve(client, Server())
+    # Parts are read in a thread first: answered at once, the two parts of a connection might never overlap
+    server = serve(client, Server(delay=lambda part: 0.02))
     data = os.urandom(30 * PART_SIZE + 5)  # 31 parts, more than 14 connections x 2 can take at once
 
     uploaded = await client.save_file(io.BytesIO(data))
