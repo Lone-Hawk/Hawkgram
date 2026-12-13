@@ -173,7 +173,7 @@ class Markdown:
             placeholders[placeholder] = code_section
             text = text.replace(code_section, placeholder, 1)
 
-        for i, match in enumerate(re.finditer(MARKDOWN_RE, text)):
+        for match in re.finditer(MARKDOWN_RE, text):
             start, _ = match.span()
             delim = match.group(1)
             full = match.group(0)
@@ -216,7 +216,7 @@ class Markdown:
 
             text = utils.replace_once(text, delim, tag, start)
 
-        for i, match in enumerate(re.finditer(URL_RE, text)):
+        for match in re.finditer(URL_RE, text):
             start, _ = match.span()
             is_emoji, text_url, url = match.groups()
             full = match.group(0)
