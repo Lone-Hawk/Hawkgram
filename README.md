@@ -67,6 +67,12 @@ Hawkgram keeps the `pyrogram` import name, so existing code keeps working unchan
 
 ### Changelog
 
+#### Hawkgram 1.4.1 (unreleased): chat reaction limit
+
+- **`Chat.max_reaction_count` can always be read.** Reading it on a chat that didn't come from `get_chat`, such as
+  `message.chat` or a chat from an update or `get_dialogs`, raised `AttributeError`, and a value passed to
+  `Chat(max_reaction_count=...)` was dropped. It's now `None` when Telegram didn't send it.
+
 #### Hawkgram 1.4.0: faster downloads, uploads and flood waits that don't fail them
 
 - **Big uploads use many connections by default.** Uploads over 10 MB now go over 8 connections for bots, 12 for

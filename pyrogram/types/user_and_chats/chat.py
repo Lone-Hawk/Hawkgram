@@ -208,8 +208,9 @@ class Chat(Object):
             For private chats, the personal channel of the user.
             Returned only in :meth:`~pyrogram.Client.get_chat`.
 
-        max_reaction_count (``int``):
-            The maximum number of reactions that can be set on a message in the chat
+        max_reaction_count (``int``, *optional*):
+            The maximum number of reactions that can be set on a message in the chat.
+            Returned only in :meth:`~pyrogram.Client.get_chat`.
 
         subscription_until_date (:py:obj:`~datetime.datetime`, *optional*):
             Channel members only. Date when the subscription expires.
@@ -342,6 +343,7 @@ class Chat(Object):
         self.business_info = business_info
         self.birthday = birthday
         self.personal_chat = personal_chat
+        self.max_reaction_count = max_reaction_count
         self.subscription_until_date = subscription_until_date
         self.community_id = community_id
         self.community_chats = community_chats

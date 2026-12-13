@@ -332,6 +332,13 @@ async def test_community_full_info():
     assert [c.id for c in chat.community_chats] == [CHANNEL_ID, BOT_ID]
 
 
+def test_chat_max_reaction_count_is_always_set():
+    # Chat.__init__ used to ignore it: the value passed was lost, and chats not from get_chat (in messages,
+    # updates, dialogs) raised AttributeError when it was read
+    assert types.Chat(id=CHANNEL_ID, type=enums.ChatType.SUPERGROUP, max_reaction_count=5).max_reaction_count == 5
+    assert types.Chat._parse_chat(None, raw_channel()).max_reaction_count is None
+
+
 @pytest.mark.asyncio
 async def test_fetch_peers_caches_communities(client):
     stored = []
