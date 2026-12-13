@@ -1,10 +1,9 @@
 VENV := venv
 PYTHON := $(VENV)/bin/python
-TAG = v$(shell grep -E '__version__ = ".*"' pyrogram/__init__.py | cut -d\" -f2)
 
 RM := rm -rf
 
-.PHONY: venv clean-docs clean-build clean-api clean api tag dtag
+.PHONY: venv clean-docs clean-build clean-api clean api
 
 venv:
 	$(RM) $(VENV)
@@ -30,11 +29,3 @@ clean:
 api:
 	cd compiler/api && ../../$(PYTHON) compiler.py
 	cd compiler/errors && ../../$(PYTHON) compiler.py
-
-tag:
-	git tag $(TAG)
-	git push origin $(TAG)
-
-dtag:
-	git tag -d $(TAG)
-	git push origin -d $(TAG)
