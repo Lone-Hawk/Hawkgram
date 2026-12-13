@@ -67,11 +67,15 @@ Hawkgram keeps the `pyrogram` import name, so existing code keeps working unchan
 
 ### Changelog
 
-#### Hawkgram 1.4.1 (unreleased): chat reaction limit
+#### Hawkgram 1.4.1 (unreleased): chat and forum fixes
 
 - **`Chat.max_reaction_count` can always be read.** Reading it on a chat that didn't come from `get_chat`, such as
   `message.chat` or a chat from an update or `get_dialogs`, raised `AttributeError`, and a value passed to
   `Chat(max_reaction_count=...)` was dropped. It's now `None` when Telegram didn't send it.
+- **`delete_forum_topic` raises errors like every other method.** Any failure, such as a wrong topic ID or missing
+  admin rights, was printed to the console and turned into `False`, so you couldn't tell why it failed. It now raises
+  Telegram's error (for example `TopicIdInvalid` or `ChatAdminRequired`). If your code checks for `False`, catch
+  `RPCError` instead.
 
 #### Hawkgram 1.4.0: faster downloads, uploads and flood waits that don't fail them
 

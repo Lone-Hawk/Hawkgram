@@ -827,3 +827,31 @@ async def test_send_media_group_returns_the_messages_in_the_order_of_media(clien
     )
 
     assert [m.id for m in sent] == [9, 10]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# delete_forum_topic raises Telegram's errors instead of printing them
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_delete_forum_topic_deletes_the_topic(client):
+    client.responses = [T.messages.AffectedHistory(pts=2, pts_count=1, offset=0)]
+
+    assert await client.delete_forum_topic(CHANNEL_ID, 5) is True
+
+    request, = client.requests
+    assert isinstance(request, raw.functions.messages.DeleteTopicHistory)
+    assert request.peer == T.InputPeerChannel(channel_id=CHANNEL_RAW_ID, access_hash=9)
+    assert request.top_msg_id == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [errors.TopicIdInvalid, errors.ChatAdminRequired])
+async def test_delete_forum_topic_raises_errors(client, capsys, error):
+    # Errors used to be printed to stdout and turned into False, so callers couldn't tell why it failed
+    client.responses = [error()]
+
+    with pytest.raises(error):
+        await client.delete_forum_topic(CHANNEL_ID, 5)
+
+    assert capsys.readouterr().out == ""
