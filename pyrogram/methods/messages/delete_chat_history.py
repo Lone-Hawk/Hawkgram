@@ -101,7 +101,8 @@ class DeleteChatHistory:
                 if isinstance(update, raw.types.UpdateDeleteChannelMessages)
             )
         else:
-            r = await self.invoke(
+            return await utils.invoke_until_done(
+                self,
                 raw.functions.messages.DeleteHistory(
                     peer=peer,
                     max_id=max_id,
@@ -111,5 +112,3 @@ class DeleteChatHistory:
                     max_date=utils.datetime_to_timestamp(max_date)
                 )
             )
-
-        return r.pts_count

@@ -398,6 +398,26 @@ async def parse_poll_from_updates(client: "pyrogram.Client", updates: "raw.base.
     return None
 
 
+async def invoke_until_done(client: "pyrogram.Client", query: "raw.core.TLObject") -> int:
+    """Send a request answered with messages.AffectedHistory until Telegram has done all of it.
+
+    Telegram works through a long history in parts and answers with a positive offset while there's more left,
+    asking for the same request again. Returns the number of messages affected by all the parts. Stops if the
+    offset doesn't go down, so a server that never finishes can't keep the client sending requests forever.
+    """
+    count = 0
+    offset = None
+
+    while True:
+        r = await client.invoke(query)
+        count += r.pts_count
+
+        if r.offset <= 0 or (offset is not None and r.offset >= offset):
+            return count
+
+        offset = r.offset
+
+
 async def pay_stars_invoice(
     client: "pyrogram.Client",
     invoice: "raw.base.InputInvoice",

@@ -18,7 +18,7 @@
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
 import pyrogram
-from pyrogram import raw
+from pyrogram import raw, utils
 from typing import Union
 
 
@@ -48,7 +48,8 @@ class DeleteForumTopic:
 
                 await app.delete_forum_topic(chat_id, topic_id)
         """
-        await self.invoke(
+        await utils.invoke_until_done(
+            self,
             raw.functions.messages.DeleteTopicHistory(
                 peer=await self.resolve_peer(chat_id),
                 top_msg_id=topic_id

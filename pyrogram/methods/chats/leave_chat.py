@@ -76,7 +76,8 @@ class LeaveChat:
             )
 
             if delete:
-                await self.invoke(
+                await utils.invoke_until_done(
+                    self,
                     raw.functions.messages.DeleteHistory(
                         peer=peer,
                         max_id=0

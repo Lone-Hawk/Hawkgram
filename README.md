@@ -76,6 +76,12 @@ Hawkgram keeps the `pyrogram` import name, so existing code keeps working unchan
   admin rights, was printed to the console and turned into `False`, so you couldn't tell why it failed. It now raises
   Telegram's error (for example `TopicIdInvalid` or `ChatAdminRequired`). If your code checks for `False`, catch
   `RPCError` instead.
+- **Long chats and big forum topics are deleted completely.** Telegram works through a long history in parts and
+  asks for the request again until it's done. These methods sent it once, so only the first part was done:
+  `delete_chat_history` (in private chats and basic groups), `delete_forum_topic`, `leave_chat(delete=True)`,
+  `delete_user_history`, `unpin_all_chat_messages` and `read_poll_votes`. They now repeat it until everything is
+  done. The counts returned by `delete_chat_history` and `unpin_all_chat_messages` cover all the parts, and
+  `delete_user_history` no longer returns `False` when only the first part had nothing to delete.
 
 #### Hawkgram 1.4.0: faster downloads, uploads and flood waits that don't fail them
 

@@ -19,7 +19,7 @@
 from typing import Optional, Union
 
 import pyrogram
-from pyrogram import raw
+from pyrogram import raw, utils
 
 
 class ReadPollVotes:
@@ -47,7 +47,8 @@ class ReadPollVotes:
 
                 await app.read_poll_votes(chat_id)
         """
-        await self.invoke(
+        await utils.invoke_until_done(
+            self,
             raw.functions.messages.ReadPollVotes(
                 peer=await self.resolve_peer(chat_id),
                 top_msg_id=message_thread_id

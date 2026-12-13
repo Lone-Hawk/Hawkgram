@@ -21,7 +21,7 @@
 from typing import Union
 
 import pyrogram
-from pyrogram import raw
+from pyrogram import raw, utils
 
 
 class UnpinAllChatMessages:
@@ -53,10 +53,10 @@ class UnpinAllChatMessages:
                 # Unpin all chat messages
                 await app.unpin_all_chat_messages(chat_id)
         """
-        r = await self.invoke(
+        return await utils.invoke_until_done(
+            self,
             raw.functions.messages.UnpinAllMessages(
                 peer=await self.resolve_peer(chat_id),
                 top_msg_id=message_thread_id
             )
         )
-        return r.pts_count

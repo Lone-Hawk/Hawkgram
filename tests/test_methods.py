@@ -472,6 +472,30 @@ async def test_delete_chat_history_by_date_in_private_chats(client):
     assert client.requests[0].min_date == utils.datetime_to_timestamp(datetime(2026, 1, 1))
 
 
+def affected(pts_count, offset):
+    return T.messages.AffectedHistory(pts=1, pts_count=pts_count, offset=offset)
+
+
+@pytest.mark.asyncio
+async def test_delete_chat_history_deletes_a_long_history_completely(client):
+    # Telegram deletes a long history in parts and asks for the request again while offset is positive. Only the
+    # first part used to be deleted.
+    client.responses = [affected(100, 250), affected(100, 50), affected(50, 0)]
+
+    assert await client.delete_chat_history(USER_ID, revoke=True) == 250
+    assert len(client.requests) == 3
+    assert all(isinstance(r, raw.functions.messages.DeleteHistory) and r.revoke for r in client.requests)
+
+
+@pytest.mark.asyncio
+async def test_delete_chat_history_stops_when_the_offset_does_not_go_down(client):
+    # A server that never finishes can't keep the client sending requests forever
+    client.responses = [affected(10, 5), affected(0, 5)]
+
+    assert await client.delete_chat_history(USER_ID) == 10
+    assert len(client.requests) == 2
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # send_resold_gift only pays the price the caller agreed to
 # ---------------------------------------------------------------------------------------------------------------
@@ -830,7 +854,7 @@ async def test_send_media_group_returns_the_messages_in_the_order_of_media(clien
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# delete_forum_topic raises Telegram's errors instead of printing them
+# delete_forum_topic raises Telegram's errors instead of printing them, and deletes big topics completely
 # ---------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.asyncio
@@ -846,6 +870,24 @@ async def test_delete_forum_topic_deletes_the_topic(client):
 
 
 @pytest.mark.asyncio
+async def test_delete_forum_topic_deletes_a_big_topic_completely(client):
+    # Like delete_chat_history: the request is sent again while Telegram answers with a positive offset
+    client.responses = [affected(100, 120), affected(100, 20), affected(20, 0)]
+
+    assert await client.delete_forum_topic(CHANNEL_ID, 5) is True
+    assert len(client.requests) == 3
+    assert all(r == client.requests[0] for r in client.requests)
+
+
+@pytest.mark.asyncio
+async def test_delete_forum_topic_stops_when_the_offset_does_not_go_down(client):
+    client.responses = [affected(10, 5), affected(0, 7)]
+
+    assert await client.delete_forum_topic(CHANNEL_ID, 5) is True
+    assert len(client.requests) == 2
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("error", [errors.TopicIdInvalid, errors.ChatAdminRequired])
 async def test_delete_forum_topic_raises_errors(client, capsys, error):
     # Errors used to be printed to stdout and turned into False, so callers couldn't tell why it failed
@@ -855,3 +897,30 @@ async def test_delete_forum_topic_raises_errors(client, capsys, error):
         await client.delete_forum_topic(CHANNEL_ID, 5)
 
     assert capsys.readouterr().out == ""
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Other requests Telegram does in parts are repeated until done too
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call, before, request_type, expected", [
+    (lambda c: c.leave_chat(-GROUP_RAW_ID, delete=True), [updates()], raw.functions.messages.DeleteHistory, None),
+    (lambda c: c.delete_user_history(CHANNEL_ID, USER_ID), [], raw.functions.channels.DeleteParticipantHistory, True),
+    (lambda c: c.unpin_all_chat_messages(CHANNEL_ID), [], raw.functions.messages.UnpinAllMessages, 3),
+    (lambda c: c.read_poll_votes(CHANNEL_ID), [], raw.functions.messages.ReadPollVotes, True),
+], ids=["leave_chat", "delete_user_history", "unpin_all_chat_messages", "read_poll_votes"])
+async def test_requests_done_in_parts_are_repeated(client, call, before, request_type, expected):
+    # Each of these used to send its request once, so only the first part was done
+    client.responses = before + [affected(0, 7), affected(2, 4), affected(1, 0)]
+
+    result = await call(client)
+
+    parts = client.requests[len(before):]
+    assert len(parts) == 3
+    assert all(isinstance(r, request_type) and r == parts[0] for r in parts)
+
+    if expected is None:  # leave_chat returns the answer to leaving
+        assert isinstance(result, T.Updates)
+    else:
+        assert result == expected
