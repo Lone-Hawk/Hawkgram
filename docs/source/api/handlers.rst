@@ -53,6 +53,12 @@ Index
     - :class:`UserStatusHandler`
     - :class:`StoryHandler`
     - :class:`PollHandler`
+    - :class:`PurchasedPaidMediaHandler`
+    - :class:`EphemeralMessageHandler`
+    - :class:`EditedEphemeralMessageHandler`
+    - :class:`DeletedEphemeralMessagesHandler`
+    - :class:`GuestChatQueryHandler`
+    - :class:`ManagedBotUpdatedHandler`
     - :class:`WidgetQueryHandler`
     - :class:`DisconnectHandler`
     - :class:`RawUpdateHandler`
@@ -82,6 +88,12 @@ Details
 .. autoclass:: UserStatusHandler()
 .. autoclass:: StoryHandler()
 .. autoclass:: PollHandler()
+.. autoclass:: PurchasedPaidMediaHandler()
+.. autoclass:: EphemeralMessageHandler()
+.. autoclass:: EditedEphemeralMessageHandler()
+.. autoclass:: DeletedEphemeralMessagesHandler()
+.. autoclass:: GuestChatQueryHandler()
+.. autoclass:: ManagedBotUpdatedHandler()
 .. autoclass:: WidgetQueryHandler()
 .. autoclass:: DisconnectHandler()
 .. autoclass:: RawUpdateHandler()

@@ -40,6 +40,10 @@ Welcome to Hawkgram
 It enables you to easily interact with the main Telegram API through a user account (custom client) or a bot identity
 (bot API alternative) using Python.
 
+Coming from Pyrofork? Hawkgram keeps the ``pyrogram`` import name, so your code runs unchanged. See
+`what's different from Pyrofork <https://github.com/Lone-Hawk/Hawkgram#whats-different-from-pyrofork>`_ and the
+`changelog <https://github.com/Lone-Hawk/Hawkgram/blob/main/CHANGELOG.md>`_.
+
 How the Documentation is Organized
 ----------------------------------
 
@@ -80,6 +84,7 @@ Meta
     :columns: 1
 
     - :doc:`Hawkgram FAQ <faq/index>`: Answers to common Hawkgram questions.
+    - `Changelog <https://github.com/Lone-Hawk/Hawkgram/blob/main/CHANGELOG.md>`_: What changed in each release.
     - :doc:`Support Hawkgram <support>`: Ways to show your appreciation.
 
 .. toctree::

@@ -1,7 +1,7 @@
 Install Guide
 =============
 
-Being a modern Python framework, Hawkgram requires an up to date version of Python to be installed in your system.
+Hawkgram requires Python 3.10 or newer, and is tested on Python 3.10 to 3.14 on Linux and macOS.
 We recommend using the latest versions of both Python 3 and pip.
 
 .. contents:: Contents
@@ -20,11 +20,11 @@ Install Hawkgram
 
         $ pip3 install -U hawkgram
 
--   or, with :doc:`TgCrypto <../topics/speedups>` as extra requirement (recommended):
+-   or, with the :doc:`speedups <../topics/speedups>` (TgCrypto and uvloop) as extra requirements (recommended):
 
     .. code-block:: text
 
-        $ pip3 install -U hawkgram tgcrypto
+        $ pip3 install -U "hawkgram[speedup]"
 
 Bleeding Edge
 -------------

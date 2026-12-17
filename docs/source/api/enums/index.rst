@@ -40,6 +40,10 @@ to apply only a valid value among the expected ones.
     StoryPrivacy
     WidgetQuerySource
     WidgetQueryType
+    ButtonStyle
+    ChatJoinQueryResult
+    GiftForResaleOrder
+    MessageOriginType
 
 .. toctree::
     :hidden:
@@ -71,3 +75,7 @@ to apply only a valid value among the expected ones.
     StoryPrivacy
     WidgetQuerySource
     WidgetQueryType
+    ButtonStyle
+    ChatJoinQueryResult
+    GiftForResaleOrder
+    MessageOriginType

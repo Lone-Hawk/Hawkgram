@@ -113,7 +113,7 @@ Stickers
     {stickers}
 
 Telegram Business
--------------
+-----------------
 
 .. autosummary::
     :nosignatures:
@@ -191,7 +191,7 @@ Bots
     {bots}
 
 Payments
-----
+--------
 
 .. autosummary::
     :nosignatures:
@@ -267,6 +267,19 @@ Widgets
     :hidden:
 
     {widgets}
+
+Phone
+-----
+
+.. autosummary::
+    :nosignatures:
+
+    {phone}
+
+.. toctree::
+    :hidden:
+
+    {phone}
 
 Advanced
 --------

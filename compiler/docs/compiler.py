@@ -301,7 +301,6 @@ def pyrogram_api():
             transfer_chat_ownership
             unhide_general_topic
             update_color
-            update_folder
             set_chat_join_requests
             get_guard_bot_web_app_url
         """,
@@ -577,7 +576,6 @@ def pyrogram_api():
             BusinessInfo
             BusinessMessage
             BusinessRecipients
-            BusinessSchedule
             BusinessWeeklyOpen
             BusinessWorkingHours
             User
@@ -679,7 +677,6 @@ def pyrogram_api():
             ForumTopicReopened
             GeneralTopicHidden
             GeneralTopicUnhidden
-            Reaction
             MessageReactionUpdated
             MessageReactionCountUpdated
             ExportedStoryLink
@@ -824,14 +821,6 @@ def pyrogram_api():
             InlineQueryResultVideo
             InlineQueryResultVoice
             ChosenInlineResult
-        """,
-        pre_checkout_query="""
-        PreCheckoutQuery
-            PreCheckoutQuery.answer
-        """,
-        shipping_query="""
-        ShippingQuery
-            ShippingQuery.answer
         """,
         input_message_content="""
         InputMessageContent

@@ -37,7 +37,7 @@ list of the basic styles currently supported by Hawkgram.
 - spoiler
 - `text URL <https://pyrogram.org>`_
 - `user text mention <tg://user?id=123456789>`_
-- :emoji:`🔥`
+- custom emoji
 - ``inline fixed-width code``
 - .. code-block:: text
 
@@ -169,6 +169,15 @@ To strictly use this mode, pass :obj:`~pyrogram.enums.ParseMode.MARKDOWN` to the
     > Quoted text
 
     **> Quoted text with collapse/expand button
+
+.. note::
+
+    To write one of the characters ``* _ - ~ | ` [ ] ( ) > !`` (or a backslash) as plain text, put a backslash before it:
+    ``\*not bold\*`` is sent as "\*not bold\*". Inside inline code and code blocks a backslash stays a backslash.
+
+    The ``markdown`` and ``html`` properties of a message's text and caption (for example ``message.text.markdown``)
+    escape the text this way, so text typed by a user never turns into formatting, quotes or mentions when you send
+    it again.
 
 **Example**:
 

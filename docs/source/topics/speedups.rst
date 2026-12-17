@@ -11,7 +11,7 @@ Hawkgram's speed can be boosted up by using TgCrypto and uvloop.
 -----
 
 TgCrypto-pyrofork
---------
+-----------------
 
 TgCrypto-pyrofork_ is a high-performance, easy-to-install cryptography library written in C as a Python
 extension. It implements the cryptographic algorithms Telegram requires, namely: AES-256-IGE, AES-256-CTR and
