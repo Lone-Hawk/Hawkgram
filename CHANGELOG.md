@@ -1,0 +1,382 @@
+# Changelog
+
+What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
+[README](README.md) has an overview of what it does differently.
+
+## Hawkgram 1.4.1 (unreleased): Telegram API layer 237, chat and forum fixes
+
+- **Updated to Telegram API layer 237.** The schema moved from layer 229 to layer 237, adding 236 new types and
+  methods in `pyrogram.raw`: the TON wallet, on-chain gifts, the channel feed, bot widgets, SIM binding and more (see
+  "Telegram API layer" in the README). Messages that carry the new service actions, widgets or the TON address entity are
+  parsed instead of being dropped.
+- **`BotVerification.description` keeps its formatting.** Layer 237 sends the verification description with
+  formatting. `description` is still a plain string, and the new `description_entities` holds its entities. Without
+  this change `description` would have been a raw Telegram object.
+- **Bots can send HTML widgets.** A widget is a small HTML app shown in a message. `send_widget` sends one (or a
+  shared widget again by its ID), `edit_message_widget_data`, `edit_inline_widget_data` and `edit_widget_data` update
+  its data, and `on_widget_query` with `answer_widget_query` (or `query.answer()`) handles the queries it sends to the
+  bot, including the ones that carry a TON wallet signature or transaction. Received widgets are in `Message.widget`
+  (`MessageMediaType.WIDGET`). Bots can also fill in their profile widget (`edit_bot_profile_widget_data`,
+  `edit_bot_profile_widget_chat_data`), shown in `Chat.bot_profile_widget` from `get_chat`. User accounts can query
+  widgets and read their public data (`get_widget_query_answer`, `get_widget_public_data` and the profile versions),
+  and inline results can carry widgets (`InputWidgetMessageContent`). A widget whose HTML can't be read, or would
+  unpack to over 1 MB, comes through as a message without the widget.
+- **A few raw functions changed in layer 237.** If you call them through `pyrogram.raw`: `channels.ToggleForum` now
+  needs `sidebar`, `payments.GetStarGiftWithdrawalUrl` takes `tmp_password` instead of `password`,
+  `bots.SetCustomVerification` takes a `TextWithEntities` as `custom_description`, and
+  `InputPasskeyCredentialFirebasePNV` was removed by Telegram.
+- **`Chat.max_reaction_count` can always be read.** Reading it on a chat that didn't come from `get_chat`, such as
+  `message.chat` or a chat from an update or `get_dialogs`, raised `AttributeError`, and a value passed to
+  `Chat(max_reaction_count=...)` was dropped. It's now `None` when Telegram didn't send it.
+- **`delete_forum_topic` raises errors like every other method.** Any failure, such as a wrong topic ID or missing
+  admin rights, was printed to the console and turned into `False`, so you couldn't tell why it failed. It now raises
+  Telegram's error (for example `TopicIdInvalid` or `ChatAdminRequired`). If your code checks for `False`, catch
+  `RPCError` instead.
+- **Long chats and big forum topics are deleted completely.** Telegram works through a long history in parts and
+  asks for the request again until it's done. These methods sent it once, so only the first part was done:
+  `delete_chat_history` (in private chats and basic groups), `delete_forum_topic`, `leave_chat(delete=True)`,
+  `delete_user_history`, `unpin_all_chat_messages` and `read_poll_votes`. They now repeat it until everything is
+  done. The counts returned by `delete_chat_history` and `unpin_all_chat_messages` cover all the parts, and
+  `delete_user_history` no longer returns `False` when only the first part had nothing to delete.
+
+## Hawkgram 1.4.0: faster downloads, uploads and flood waits that don't fail them
+
+- **Big uploads use many connections by default.** Uploads over 10 MB now go over 8 connections for bots, 12 for
+  users and 14 for premium users, two parts at a time on each. Before, `upload_connections` had to be set and
+  defaulted to 1. You can still set it to any number.
+- **Downloads go over several connections.** A file whose size is known is fetched in 1 MiB chunks over 5
+  connections, three chunks at a time on each (6 connections with four each for premium users), so 15 to 24
+  requests at once. Set `Client(download_connections=N)` to change the number of connections. Downloads to disk write
+  each chunk straight to its place in the file. In-memory downloads and `stream_media` still get the chunks in order,
+  with at most 64 MiB fetched ahead of the reader, shared by all of them. A chunk that fails, or is shorter or longer
+  than the file's size says, fails the download, so a file with holes is never saved.
+- **Flood waits no longer fail a transfer.** A part or chunk that gets a flood wait waits it out and is sent again
+  (up to 16 times, for waits of up to 5 minutes), instead of failing the whole transfer whenever Telegram asked for
+  more than 10 seconds. Bots and users without premium are paced to a set number of requests per second. After a
+  flood wait the pace slows down, then speeds back up while parts go through. A transfer during which nothing went
+  through for 15 minutes is ended with `TimeoutError`.
+
+## Hawkgram 1.3.1: no more RANDOM_ID_DUPLICATE between bots
+
+- **Messages get truly random identifiers.** Each message's `random_id` was made from the current second plus a
+  counter that starts again every second, so the first message every program sent in a given second carried the same
+  number. When two of them reached the same chat at once, such as a bot answering a command the instant it was sent
+  by another bot or userbot, Telegram refused the second one with `RANDOM_ID_DUPLICATE`. Since 1.3.0 that error is
+  no longer retried, so the message was simply lost. Identifiers are now 64 random bits. Your own
+  `random_id` / `random_ids` are used as before.
+
+## Hawkgram 1.3.0: sends that never go out twice
+
+- **New: `random_id`.** `send_message`, `send_document`, `send_cached_media`, `copy_message` and `Message.copy` (and
+  the other send methods `copy` can use) take your own identifier for the message; `send_media_group` takes
+  `random_ids`, one per item. Telegram sends one message per identifier: sending again with the same one, say after
+  your bot crashed or an answer was lost, sends nothing new and returns the message sent the first time, across
+  restarts and sessions. Derive the identifier from something stable, such as a row in your database, and a retried
+  send can't reach the chat twice. Checked against the real servers for a text, a file and an album.
+- **`send_media_group` returns the messages in the order of `media`.** Telegram may list them in another order (an
+  album sent again comes back reversed); they are now sorted by the identifier of each one.
+- **`RANDOM_ID_DUPLICATE` is no longer retried.** It was treated like any internal server error and sent again up to
+  ten times, which only got the same answer.
+
+## Hawkgram 1.2.0: faster big uploads
+
+- **New: `upload_connections`.** `Client(upload_connections=8)` sends uploads over 10 MB over 8 connections instead of
+  one. Each connection tops out at a few MiB/s, so this is the way to go faster: in a benchmark, a server far from the
+  account's datacenter went from about 4 MiB/s to about 19 MiB/s. The default stays at 1, so nothing changes unless you
+  set it.
+
+## Hawkgram 1.1.0: smoother transfers
+
+- **Uploads and downloads no longer block the bot while the disk works.** Every part of a file was read or written on
+  the event loop, so a slow disk paused everything else the client was doing (handlers, pings, other transfers). Files
+  are now read and written in a thread.
+- **Upload progress reaches 100% when the upload is done.** The progress callback was called when a part was queued,
+  before it was sent, so with big files it showed 100% while the last parts were still uploading. It now counts the
+  parts Telegram has confirmed, one callback at a time, and the reported size only grows.
+- **New: `progress_interval`.** `Client(progress_interval=5)` calls progress callbacks of uploads and downloads at most
+  every 5 seconds (always for the first and the last part), for bots that edit a status message from the callback.
+  `save_file` takes it for one upload. By default every part is reported, as before.
+- **Cancelling a request no longer breaks obfuscated connections.** With the obfuscated TCP transport, a send that was
+  cancelled while it was being encrypted broke the connection for every message after it.
+
+## Hawkgram 1.0.11: review follow-ups
+
+- **A file Telegram's CDN can't finish sending is no longer saved as complete.** When the file couldn't be put back on
+  the CDN (`VolumeLocNotFound`), the download stopped where it was and the partial (or empty) file was saved as the
+  whole file. A CDN could also end a file early, exactly between two parts, without it being noticed. Both now fail
+  the download: `download_media` deletes the partial file and returns `None`, `stream_media` raises the error.
+- **`Message.text.markdown` and `.caption.markdown` escape text that looks like markup** (behaviour change). Text a
+  user typed, such as `**`, `>` at the start of a line or `[x](tg://user?id=…)`, became real formatting, quotes and
+  mentions when a bot sent the result again with Markdown. Such characters now get a backslash, and the Markdown
+  parser reads a backslash before `` * _ - ~ | ` [ ] ( ) > ! `` or another backslash as "plain character" (not in
+  code, where a backslash stays a backslash).
+- **HTML parsing keeps the spaces in the text.** A `>` in the text of a message starting with a tag was taken for the
+  end of that tag, so `<b>5 > 3</b>` became "5 >3" (also quotes in the default parse mode), and in
+  `<i><b>x </b>c</i>` the space before `</b>` was lost. Only whitespace around the tags at the beginning and the end
+  of the text is stripped now, as intended.
+- **A download named by the sender no longer replaces a file already in the folder** (behaviour change). Anyone could
+  send a document named like a file the bot keeps in its download folder and have it replaced. Such a download now
+  gets a free name like `name (1).ext`. A name you pass to `download_media` still replaces the file, as before.
+- **`delete_stories` raises errors** (behaviour change). Every error, a flood wait too, was printed to stdout and
+  turned into `False`.
+- **`Message.ask` only quotes the message in groups**, as documented. It quoted it in private chats too.
+- **Errors in raw update handlers are logged.** They disappeared without a trace for updates that have no parsed
+  form (and so no error handler).
+- **The updates watchdog keeps running after an error.** One failed request ended it for good, so the client stopped
+  asking Telegram to resume updates after long quiet periods.
+
+## Hawkgram 1.0.10: payment safety and review fixes
+
+- **`send_gift` and `send_payment_form` only pay the price you agreed to** (behaviour change). They paid whatever
+  the gift or invoice cost, so a bot passing on a gift id or an invoice link from a user could be made to spend any
+  amount of the account's Stars. Pass `max_star_count` to pay up to that many Stars. Without it, or when the price
+  is higher or not in Stars, `ValueError` is raised (saying the price) and nothing is paid, like `transfer_gift`,
+  `upgrade_gift` and `send_resold_gift` since 1.0.9.
+- **Payments are never sent twice by an automatic retry.** When a request timed out, lost its connection or got an
+  internal server error from Telegram, it was sent again up to 10 more times, although Telegram may already have
+  carried it out. Payments, Star subscription payments and Star refunds are no longer sent again: the error is
+  raised (a timeout says that the request may have gone through), so check `get_stars_transactions` before trying
+  again. Other requests are still retried as before.
+- **`send_gift` can send a gift with a text.** Any text without formatting made it fail with `TypeError` before
+  anything was sent.
+- **Every part of a file downloaded from Telegram's CDN is checked.** Only the parts whose hashes Telegram happened to
+  return were verified, so a CDN server could change the others (or all of a chunk, when no hash came back) without
+  it being noticed. Each part must now match a hash from Telegram for exactly its offset, or `CDNFileHashMismatch`
+  is raised and the download fails.
+- **`Message.ask` only takes the answer of the user it asks** (behaviour change). In a group, the next message from
+  anyone was returned as their answer. On a message you sent yourself, anyone may still answer.
+  `wait_for_message` has a new `user_id` parameter for the same. Two waits in one chat (e.g. two users answering a
+  bot at the same time) no longer cancel each other: the first one used to never get its answer.
+- **Clients work with a clock a few minutes slow.** Telegram accepts requests up to 300 seconds old, so it didn't
+  complain about such a clock, but its answers looked more than 30 seconds in the future and were all dropped, with
+  the connection, again and again. Telegram's time is now taken from an answer to a pending request, and from the
+  key exchange when a new authorization key is made.
+- **Business account methods work.** `get_business_account_star_balance`, `get_business_account_gifts`,
+  `delete_business_messages` and `transfer_business_account_stars` raised `TypeError` on every call.
+  `transfer_business_account_stars` refuses (`ValueError`) to pay more than `star_count`.
+
+## Hawkgram 1.0.9: security review fixes
+
+- **`Message.text.html` and `.caption.html` escape all of the text.** Text before, after or outside of any formatting
+  was returned as is, so a user who typed `<b>` or `<a href="tg://user?id=…">` got real formatting and mentions when a
+  bot sent the result again with HTML parsing (and HTML injection if it was shown on a web page). A code block's
+  language and a link's URL are now escaped too, so they can't break out of their attribute.
+- **Clients using MongoDB sessions can upload files by path again.** Since 1.0.1 the session file check raised
+  `TypeError` for every `send_document`, `send_photo`, etc. given a file path when `mongodb=` was used.
+- **Failed downloads are no longer saved as complete files.** When a download broke off (a lost connection, an error
+  from Telegram) or a part from Telegram's CDN failed its integrity check, `download_media` saved what it had as if
+  it were the whole file and returned its path. It now deletes the partial file, logs the error and returns `None`,
+  as documented. `stream_media` raises the error instead of silently ending early.
+- **Failed uploads raise their error.** When a part of a file couldn't be uploaded (a lost connection, an error
+  from Telegram such as a flood wait), the error was only logged: the upload went on and `save_file` returned a
+  file with a missing part, or `None`, so `send_document` and the other send methods failed later with an
+  unrelated error. The upload now stops and the error is raised.
+- **Requests retried after a `BadMsgNotification` return their real result.** The notification itself was returned
+  as the answer, so the method failed with an unrelated error (or `IndexError`) even when the retry worked. If the
+  server keeps rejecting the request, `BadMsgNotification` is raised.
+- **Clients work on machines whose clock is off.** Telegram rejects messages whose time is more than 30 seconds
+  ahead of or 300 seconds behind its own, and its answers then looked too old or too new to be accepted, so
+  requests timed out and the connection kept restarting. Telegram's time is now taken from its rejection (only
+  when it answers a pending request) and used from then on; a warning says how far off the clock is.
+- **`delete_messages` only deletes messages of the chat you give it.** Private chats and basic groups share one
+  sequence of message ids, and Telegram's delete request for them names no chat, so `delete_messages(chat_id, 6)`
+  deleted message 6 wherever it was. A bot that checked a user's rights in one group could be made to delete a
+  message in another. Ids of messages in other chats are now ignored (this costs one extra request).
+- **`send_payment_form` no longer fails after the stars are spent.** Reading the result raised `AttributeError` or
+  `KeyError` for some answers, or returned `None`, although the payment had gone through, so a caller retrying the
+  "failed" call paid again. It now always returns the list of bought photos and videos, which is empty when the
+  invoice isn't for paid media, and it reads all of them instead of only the first message's.
+- **`transfer_gift` and `upgrade_gift` no longer spend Stars unless you allow it** (behaviour change). When Telegram
+  asked for payment, they paid whatever the price was, without saying so. Now they raise `PaymentRequired` by default;
+  pass `max_star_count` (also on `Gift.transfer` and `Gift.upgrade`) to pay up to that many Stars. A higher price, or
+  one that isn't in Stars, raises `ValueError` and nothing is paid.
+- **`send_resold_gift` only pays the price you agreed to** (behaviour change). It paid whatever the resale price
+  was at that moment, even if the seller had just raised it, and then failed with `AttributeError` although the
+  gift was bought. Pass `max_star_count` (usually the price you saw); without it, or if the gift now costs more,
+  `ValueError` is raised, saying the current price, and nothing is paid. The bought gift's message is returned.
+- **Busy clients write their session file far less often.** Every incoming update was committed (and synced to disk)
+  to the `.session` file on its own, several times, blocking the client meanwhile. Peers and update states are now
+  committed together at most once a second, and when the client stops.
+- **Downloads and uploads reuse their connections.** Every file opened a new connection, and a file stored in
+  another data center also needed a new encryption key and a new login there, every time, which made each transfer
+  slower and could run into Telegram's rate limits. One connection per data center is now kept until the client stops,
+  and shared with inline message edits. A connection whose login to another data center failed is no longer kept
+  (inline edits on that data center used to keep failing).
+- `sleep_threshold` passed to `invoke` now also applies after a request was retried because of a network error;
+  the retry used to fall back to the default threshold and wait out flood waits you asked to receive.
+- A private or group message that arrives in short form no longer raises `AttributeError` in the update task when
+  Telegram has nothing more to send for it (an empty or too long difference).
+- `leave_chat` forgets a channel's update state only after the channel was left, and also when it was given a
+  username or link. The state used to be looked up by the `chat_id` as given (so usernames never matched), removed
+  before leaving even if leaving failed, and only with `skip_updates=False`.
+- **`delete_chat_history` no longer deletes a whole channel history when given a date range.** `min_date`,
+  `max_date` and `just_clear` were ignored for channels and supergroups, so the whole history up to `max_id` was
+  deleted; they now raise `ValueError` there. The number of deleted messages is counted from all of Telegram's
+  updates instead of raising `IndexError` (after deleting) when there were none.
+- **MongoDB sessions: `log_out` really deletes the session.** Errors while deleting were silently ignored, and
+  `remove_peers=True` never removed anything (it used `remove()`, which current MongoDB drivers don't have). Peers
+  and usernames are now removed when asked, the update states always, and errors are raised.
+- **Downloads with problem names work on Windows.** File names chosen by the sender with characters Windows doesn't
+  allow (`<>:"|?*`) made the download fail, trailing dots and spaces were silently dropped, and device names such as
+  `CON` or `NUL.zip` sent the file to a device; these names are now adjusted. Two downloads with the same name at the
+  same time no longer share a temporary file (one used to fail or truncate the other).
+- `enable_cloud_password` and `change_cloud_password` check the server's parameters for the new 2FA password, like
+  logging in already did, and refuse unknown or unsafe ones instead of hashing the new password with them.
+- Hashing a 2FA password (for logging in, changing or removing it, transferring chat ownership, or a bot button
+  that asks for it) runs in a thread instead of blocking the client's event loop while it computes.
+
+## Hawkgram 1.0.8: folder links
+
+- **`export_folder_link` returns the new link.** It raised `NameError` after Telegram had already created the link,
+  so the call failed even though the link existed.
+- **Folder links share the right chats.** A folder's pinned and included chats are each shared once, and its excluded
+  chats never are. Folders with excluded or pinned chats used to send their included chats two or three times, and
+  pinned chats were left out of the link.
+
+## Hawkgram 1.0.7: Python 3.14 event loops
+
+- **A client created outside of a running event loop works with `asyncio.run`.** A client defined at module level
+  and started inside `asyncio.run(main())` now runs on that loop. Its update workers used to be scheduled on another
+  loop that never ran, so handlers never fired and `listen`/`wait_for_message` failed with "attached to a different
+  loop".
+- **Handlers added before the loop starts are registered at once**, e.g. with `@app.on_message()` at import time.
+  They used to wait for a task on the loop the client was created with, so they were lost when the client was
+  started with `asyncio.run`. Removing a handler that doesn't exist now raises `ValueError` right away.
+- **`app.run()` no longer depends on a current event loop.** Since Python 3.14 `asyncio` no longer creates one
+  implicitly, so `app.run()` raised `RuntimeError` when `asyncio.run()` had been used between creating the client and
+  running it. A new loop is created when there's none, or when the current one is closed.
+- Callback query handlers no longer use `asyncio.iscoroutinefunction`, which is deprecated since Python 3.14.
+
+## Hawkgram 1.0.6: messages with formatted dates
+
+- **Messages with a formatted date are no longer dropped.** `MessageEntityType` was missing `FORMATTED_DATE`, so
+  parsing any message that contained one raised `ValueError` and the update never reached a handler. The entity now
+  has its own type, exposes the shown point in time as `MessageEntity.date`, and keeps its display format when the
+  message is sent again.
+- **A message entity of an unknown type no longer makes the whole message unparsable.** Entity types added by a newer
+  API layer are parsed as `MessageEntityType.UNKNOWN`.
+
+## Hawkgram 1.0.5: bounded unknown_errors.txt
+
+- **`unknown_errors.txt` no longer grows without limit.** When it reaches 1 MiB it is moved to
+  `unknown_errors.txt.1`, replacing the previous one, so the two files take about 2 MiB at most and the latest errors
+  are always kept.
+- **Unknown Telegram errors are no longer lost** when `unknown_errors.txt` can't be written, for example in a read-only
+  folder. The write failure used to replace the error itself; now the error is raised as usual.
+
+## Hawkgram 1.0.4: current key exchange encryption
+
+- **The auth key exchange uses RSA_PAD**, Telegram's current scheme for encrypting the data sent to the server when a
+  new session key is created. The data is wrapped in AES-256-IGE under a random temporary key with a SHA-256 hash
+  before the RSA encryption, replacing the older RSA of a SHA-1 hash, the data and random padding.
+- The key exchange names the data center the key is created for (`p_q_inner_data_dc`), as Telegram's documentation
+  requires together with RSA_PAD.
+- Telegram's current production and test server keys are included and always preferred, since Telegram only accepts
+  RSA_PAD with them. Test mode (`test_mode=True`) uses the test servers' key, which was missing.
+- When Telegram rejects the key exchange, the error names the server's error code instead of `KeyError: 0`.
+- Verified by creating new session keys on all five production data centers and on the test servers. Existing
+  sessions are not affected.
+
+## Hawkgram 1.0.2: maintained dependencies
+
+- **`pyaes` replaced with `cryptography`.** When TgCrypto isn't installed, AES now runs in compiled code from the
+  actively maintained `cryptography` package instead of the unmaintained pure-Python `pyaes` (last release 2017).
+  The output is identical to before.
+- **`pysocks` replaced with `python-socks`.** Proxy connections (SOCKS4, SOCKS5 and HTTP) use the maintained
+  `python-socks` package instead of `pysocks` (last release 2019). The proxy handshake no longer blocks the client
+  while it waits. Proxy settings are unchanged.
+- The forked `tgcrypto-pyrofork` and `pymediainfo-pyrofork` dependencies are capped at their latest reviewed
+  releases, so a new release is only installed after it has been reviewed.
+
+Reinstall Hawkgram after updating so the new dependencies are installed.
+
+## Hawkgram 1.0.1: security fixes
+
+All the issues below were inherited from Pyrofork. Updating is strongly recommended, especially on Linux and macOS.
+
+- **Downloads could write files anywhere (Linux and macOS).** A document whose file name contained backslashes
+  could be saved outside the download folder, overwriting any file the program can write. File names from other
+  users are now reduced to a single component, and downloads can never leave their target folder.
+- **Messages could freeze the client.** A crafted 4096-character text took about 8 seconds to parse as Markdown,
+  blocking all handlers; it now takes milliseconds.
+- **Session files were readable by other users of the computer (Linux and macOS).** They are now created, and
+  tightened if needed, with owner-only permissions.
+- **Session files are never uploaded by path**, so a bot passing user input to `send_document` and similar methods
+  can't be tricked into sending its own session.
+- **Stricter protocol checks:** the integrity of incoming messages is verified before they are parsed, the auth key
+  exchange validates the server's answer before sending anything and requires the server's key confirmation, 2FA
+  only accepts Telegram's known safe parameters, and every incoming message is checked against the clock.
+- **Logs no longer contain secrets:** debug logs record request and response types instead of their contents.
+- Hardened CI: pinned actions, read-only permissions, and building separated from publishing.
+
+## Hawkgram 1.0.0: the first release
+
+Changes compared to Pyrofork 2.3.69 (Telegram API layer 223).
+
+### Telegram API layer 229
+
+- Updated the Telegram API schema from layer 223 to layer 229, adding about 185 new types and methods (communities,
+  rich messages, ephemeral messages, AI compose tones, web browser settings and more), available through `pyrogram.raw`.
+- Keyboards follow Telegram's new button model. `InlineKeyboardButton`, `KeyboardButton`, `LoginUrl` and
+  `InlineKeyboardButtonBuy` work exactly as before; only the underlying raw types changed.
+- `send_poll` and `stop_poll` send the poll `hash` that Telegram now requires, and quiz answers are sent as option
+  indexes. Missing vote counts in poll results are treated as 0.
+- `join_chat` understands Telegram's new join result, including chats protected by a guard bot.
+
+### New features
+
+- **Communities**: groups of supergroups, channels and bots. Create them, list the ones you joined, manage requests to
+  add chats, hide or remove chats, ban members and collapse them in the chat list. Communities are regular `Chat`
+  objects (`ChatType.COMMUNITY`), and `get_chat` returns their chats and description.
+- **Ephemeral messages**: messages visible to a single user of a chat. Send, edit and delete them, manage the welcome
+  messages shown to new members, and handle them with `on_ephemeral_message`, `on_edited_ephemeral_message` and
+  `on_deleted_ephemeral_messages`. Button clicks on ephemeral messages arrive in `on_callback_query`.
+- **AI compose**: rewrite, proofread, translate or emojify texts with `compose_text_with_ai`, manage built-in and custom
+  tones, and pass a tone to `translate_message_text`.
+- **Rich messages**: send and edit messages with headings, lists, tables and formulas from HTML or Markdown, translate
+  or compose them with AI, read them from `Message.rich_message`, and send them as inline results.
+- **Polls**: new `send_poll` options (revoting, shuffled options, results hidden until closed, options added by users,
+  members-only and country limits), adding and deleting options, unread votes and `MessagesFilter.POLL`.
+- **Bots**: create managed bots and manage their tokens and access, guard new members of a group with
+  `answer_chat_join_query` and `set_chat_join_requests`, and answer guest chat queries with `on_guest_chat_query`.
+- Web browser settings, removing the reactions of a chat member, the messages of a user's personal channel, and new
+  service messages for communities, managed bots and poll options.
+
+### Bug fixes
+
+- Requests with an empty list in an optional field were malformed, which could make Telegram reject them.
+- Texts proofread by AI couldn't be parsed.
+- `on_purchased_paid_media` crashed when used, and to-do completion messages had no service type.
+
+- Methods that failed on every call now work:
+  - all forum topic methods (`create_forum_topic`, `edit_forum_topic`, `close_forum_topic`, `get_forum_topics`, ...)
+  - `transfer_chat_ownership`
+  - `delete_scheduled_messages`
+  - `update_color` for your own profile
+  - `set_gift_resale_price`
+  - `get_chat_gifts`, `get_chat_gifts_count` and `get_business_account_gifts`
+- `send_media_group`, `copy_media_group` and `send_paid_media` sent the messages but then crashed instead of
+  returning them.
+- Inline buttons with a `login_url` raised an error when sent.
+- Parsing no longer crashes on Stars transactions (including Fragment and App Store sources), gifted Premium and gift
+  codes, business bot connections, shipping addresses, solid color and gradient wallpapers, saved gifts and Stars
+  status.
+- Fixed values that were always empty: the link returned by `export_folder_link`, chat wallpaper flags, story view
+  counts and chat theme emoji.
+
+### Behavior changes
+
+- `join_chat` returns `None` when the join must first be approved by the chat's guard bot.
+- `delete_scheduled_messages` returns the IDs of the messages Telegram reports as deleted.
+- `transfer_chat_ownership` also works for basic groups, not only supergroups and channels.
+- The app version shown in Telegram's active sessions list is now `Hawkgram x.y.z`.
+
+### Project
+
+- Renamed to Hawkgram and published as `hawkgram`; the `pyrogram` import name is unchanged.
+- License headers name Hawkgram and Lone Hawk. All original copyright notices are kept, and the license is still
+  LGPL-3.0-or-later.
+- Removed Pyrofork links, the funding file and the deployment to Pyrofork's documentation site.
+- `.gitignore` no longer excludes the documentation sources, the unused `MANIFEST.in` is gone, and the docs no longer
+  reference missing logo files.
+- All tests pass.
