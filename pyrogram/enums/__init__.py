@@ -47,6 +47,8 @@ from .sent_code_type import SentCodeType
 from .stories_privacy_rules import StoriesPrivacyRules
 from .story_privacy import StoryPrivacy
 from .user_status import UserStatus
+from .widget_query_source import WidgetQuerySource
+from .widget_query_type import WidgetQueryType
 
 __all__ = [
     'BusinessSchedule',
@@ -77,5 +79,7 @@ __all__ = [
     'SentCodeType',
     "StoriesPrivacyRules",
     "StoryPrivacy",
-    'UserStatus'
+    'UserStatus',
+    'WidgetQuerySource',
+    'WidgetQueryType'
 ]

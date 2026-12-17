@@ -38,6 +38,7 @@ from .phone import Phone
 from .users import Users
 from .utilities import Utilities
 from .business import TelegramBusiness
+from .widgets import Widgets
 
 
 class Methods(
@@ -61,5 +62,6 @@ class Methods(
     AiCompose,
     Communities,
     EphemeralMessages,
+    Widgets,
 ):
     pass

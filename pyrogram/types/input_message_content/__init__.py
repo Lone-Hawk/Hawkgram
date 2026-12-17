@@ -29,6 +29,7 @@ from .input_contact_message_content import InputContactMessageContent
 from .input_invoice_message_content import InputInvoiceMessageContent
 from .input_todo_task import InputTodoTask
 from .input_rich_message_content import InputRichMessageContent
+from .input_widget_message_content import InputWidgetMessageContent
 
 __all__ = [
     "InputMessageContent",
@@ -41,5 +42,6 @@ __all__ = [
     "InputContactMessageContent",
     "InputInvoiceMessageContent",
     "InputTodoTask",
-    "InputRichMessageContent"
+    "InputRichMessageContent",
+    "InputWidgetMessageContent"
 ]

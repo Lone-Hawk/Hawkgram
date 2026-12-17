@@ -198,6 +198,9 @@ class Message(Object, Update):
         todo (:obj:`~pyrogram.types.Todo`, *optional*):
             Message is a todo list, information about the todo list.
 
+        widget (:obj:`~pyrogram.types.Widget`, *optional*):
+            Message is an HTML widget sent by a bot, information about the widget.
+
         sticker (:obj:`~pyrogram.types.Sticker`, *optional*):
             Message is a sticker, information about the sticker.
 
@@ -509,6 +512,7 @@ class Message(Object, Update):
         photo: "types.Photo" = None,
         paid_media: "types.PaidMedia" = None,
         todo: "types.Todo" = None,
+        widget: "types.Widget" = None,
         sticker: "types.Sticker" = None,
         animation: "types.Animation" = None,
         game: "types.Game" = None,
@@ -637,6 +641,7 @@ class Message(Object, Update):
         self.photo = photo
         self.paid_media = paid_media
         self.todo = todo
+        self.widget = widget
         self.sticker = sticker
         self.animation = animation
         self.game = game
@@ -1119,6 +1124,7 @@ class Message(Object, Update):
             photo = None
             paid_media = None
             todo = None
+            widget = None
             location = None
             contact = None
             venue = None
@@ -1248,6 +1254,14 @@ class Message(Object, Update):
                 elif isinstance(media, raw.types.MessageMediaToDo):
                     todo = types.TodoList._parse(client, media, users)
                     media_type = enums.MessageMediaType.TODO
+                elif isinstance(media, raw.types.MessageMediaWidget):
+                    widget = types.Widget._parse(client, media)
+
+                    if widget is not None:
+                        media_type = enums.MessageMediaType.WIDGET
+                    else:
+                        # An unreadable payload: keep the message, without the widget
+                        media = None
                 else:
                     media = None
 
@@ -1318,6 +1332,7 @@ class Message(Object, Update):
                 photo=photo,
                 paid_media=paid_media,
                 todo=todo,
+                widget=widget,
                 location=location,
                 contact=contact,
                 venue=venue,

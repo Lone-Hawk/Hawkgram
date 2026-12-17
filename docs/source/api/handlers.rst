@@ -53,6 +53,7 @@ Index
     - :class:`UserStatusHandler`
     - :class:`StoryHandler`
     - :class:`PollHandler`
+    - :class:`WidgetQueryHandler`
     - :class:`DisconnectHandler`
     - :class:`RawUpdateHandler`
     - :class:`ErrorHandler`
@@ -81,6 +82,7 @@ Details
 .. autoclass:: UserStatusHandler()
 .. autoclass:: StoryHandler()
 .. autoclass:: PollHandler()
+.. autoclass:: WidgetQueryHandler()
 .. autoclass:: DisconnectHandler()
 .. autoclass:: RawUpdateHandler()
 .. autoclass:: ErrorHandler()

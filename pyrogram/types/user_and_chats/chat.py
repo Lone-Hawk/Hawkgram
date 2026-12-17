@@ -221,6 +221,10 @@ class Chat(Object):
         bot_verification (:obj:`~pyrogram.types.BotVerification`, *optional*):
             Information about bot verification.
 
+        bot_profile_widget (:obj:`~pyrogram.types.BotProfileWidget`, *optional*):
+            For bots, the HTML widget shown instead of the profile of the bot.
+            Returned only in :meth:`~pyrogram.Client.get_chat`.
+
         community_id (``int``, *optional*):
             Identifier of the community the supergroup, channel or bot belongs to.
 
@@ -291,7 +295,8 @@ class Chat(Object):
         community_chats: List["types.Chat"] = None,
         community_link_requests_count: int = None,
         gifts_count: int = None,
-        bot_verification: "types.BotVerification" = None
+        bot_verification: "types.BotVerification" = None,
+        bot_profile_widget: "types.BotProfileWidget" = None
     ):
         super().__init__(client)
 
@@ -350,6 +355,7 @@ class Chat(Object):
         self.community_link_requests_count = community_link_requests_count
         self.gifts_count = gifts_count
         self.bot_verification = bot_verification
+        self.bot_profile_widget = bot_profile_widget
 
     @property
     def full_name(self) -> str:
@@ -598,6 +604,10 @@ class Chat(Object):
 
             if getattr(full_user, "wallpaper") and isinstance(full_user.wallpaper, raw.types.WallPaper):
                 parsed_chat.wallpaper = types.Document._parse(client, full_user.wallpaper.document, "wallpaper.jpg")
+
+            parsed_chat.bot_profile_widget = types.BotProfileWidget._parse(
+                getattr(full_user, "bot_profile_widget", None)
+            )
         else:
             full_chat = chat_full.full_chat
 

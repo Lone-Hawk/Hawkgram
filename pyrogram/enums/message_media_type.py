@@ -88,3 +88,6 @@ class MessageMediaType(AutoName):
 
     TODO = auto()
     "To-Do list media"
+
+    WIDGET = auto()
+    "HTML widget media"

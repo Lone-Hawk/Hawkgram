@@ -1,0 +1,57 @@
+#  Hawkgram - Telegram MTProto API Client Library for Python
+#  Copyright (C) 2017-present Dan <https://github.com/delivrance>
+#  Copyright (C) 2022-present Mayuri-Chan <https://github.com/Mayuri-Chan>
+#  Copyright (C) 2026-present Lone Hawk <https://github.com/Lone-Hawk>
+#
+#  This file is part of Hawkgram.
+#
+#  Hawkgram is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU Lesser General Public License as published
+#  by the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+#
+#  Hawkgram is distributed in the hope that it will be useful,
+#  but WITHOUT ANY WARRANTY; without even the implied warranty of
+#  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#  GNU Lesser General Public License for more details.
+#
+#  You should have received a copy of the GNU Lesser General Public License
+#  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
+
+from typing import Union
+
+import pyrogram
+from pyrogram import raw, utils
+
+
+class EditBotProfileWidgetChatData:
+    async def edit_bot_profile_widget_chat_data(
+        self: "pyrogram.Client",
+        user_id: Union[int, str],
+        chat_data: str
+    ) -> bool:
+        """Change the data of the profile widget of the bot that is specific to one user.
+
+        .. include:: /_includes/usable-by/bots.rst
+
+        Parameters:
+            user_id (``int`` | ``str``):
+                Unique identifier (int) or username (str) of the user.
+
+            chat_data (``str``):
+                New data of the widget for this user.
+
+        Returns:
+            ``bool``: True on success.
+
+        Example:
+            .. code-block:: python
+
+                await app.edit_bot_profile_widget_chat_data(user_id, '{"score": 7}')
+        """
+        return await self.invoke(
+            raw.functions.bots.EditProfileWidgetChatData(
+                user_id=utils.get_input_user(await self.resolve_peer(user_id)),
+                chat_data=chat_data
+            )
+        )

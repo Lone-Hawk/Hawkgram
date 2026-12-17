@@ -38,6 +38,8 @@ to apply only a valid value among the expected ones.
     ReplyColor
     StoriesPrivacyRules
     StoryPrivacy
+    WidgetQuerySource
+    WidgetQueryType
 
 .. toctree::
     :hidden:
@@ -67,3 +69,5 @@ to apply only a valid value among the expected ones.
     ReplyColor
     StoriesPrivacyRules
     StoryPrivacy
+    WidgetQuerySource
+    WidgetQueryType

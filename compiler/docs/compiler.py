@@ -513,6 +513,20 @@ def pyrogram_api():
             save_ai_compose_tone
             unsave_ai_compose_tone
         """,
+        widgets="""
+        Widgets
+            send_widget
+            edit_message_widget_data
+            edit_inline_widget_data
+            edit_widget_data
+            answer_widget_query
+            edit_bot_profile_widget_data
+            edit_bot_profile_widget_chat_data
+            get_widget_query_answer
+            get_widget_public_data
+            get_bot_profile_widget_query_answer
+            get_bot_profile_widget_public_data
+        """,
         advanced="""
         Advanced
             invoke
@@ -614,6 +628,8 @@ def pyrogram_api():
             Thumbnail
             TodoList
             TodoTask
+            Widget
+            WidgetPublicData
             TodoTasksAdded
             TodoTasksCompleted
             TodoTasksIncompleted
@@ -727,6 +743,9 @@ def pyrogram_api():
             GuestChatQuery
             ManagedBotCreated
             ManagedBotUpdated
+            BotProfileWidget
+            WidgetQuery
+            WidgetQueryWallet
         """,
         bot_keyboards="""
         Bot keyboards
@@ -827,6 +846,7 @@ def pyrogram_api():
             InputInvoiceMessageContent
             InputTodoTask
             InputRichMessageContent
+            InputWidgetMessageContent
         """,
         authorization="""
         Authorization
@@ -1024,6 +1044,10 @@ def pyrogram_api():
         guest_chat_query="""
         GuestChatQuery
             GuestChatQuery.answer
+        """,
+        widget_query="""
+        WidgetQuery
+            WidgetQuery.answer
         """
     )
 

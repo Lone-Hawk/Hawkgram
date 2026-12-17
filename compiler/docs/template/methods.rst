@@ -255,6 +255,19 @@ AI Compose
 
     {ai_compose}
 
+Widgets
+-------
+
+.. autosummary::
+    :nosignatures:
+
+    {widgets}
+
+.. toctree::
+    :hidden:
+
+    {widgets}
+
 Advanced
 --------
 

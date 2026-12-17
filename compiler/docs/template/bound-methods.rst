@@ -204,3 +204,16 @@ GuestChatQuery
     :hidden:
 
     {guest_chat_query_toctree}
+
+WidgetQuery
+-----------
+
+.. hlist::
+    :columns: 2
+
+    {widget_query_hlist}
+
+.. toctree::
+    :hidden:
+
+    {widget_query_toctree}

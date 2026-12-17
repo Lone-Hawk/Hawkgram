@@ -61,6 +61,8 @@ from .todo_task import TodoTask
 from .todo_tasks_added import TodoTasksAdded
 from .todo_tasks_completed import TodoTasksCompleted
 from .todo_tasks_incompleted import TodoTasksIncompleted
+from .widget import Widget
+from .widget_public_data import WidgetPublicData
 from .venue import Venue
 from .video import Video
 from .video_note import VideoNote
@@ -155,6 +157,8 @@ __all__ = [
     "TranslatedText",
     "TextQuote",
     "TodoList",
+    "Widget",
+    "WidgetPublicData",
     "TodoTask",
     "TodoTasksAdded",
     "TodoTasksCompleted",
