@@ -3,7 +3,7 @@
 What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
 [README](README.md) has an overview of what it does differently.
 
-## Hawkgram 1.4.1 (unreleased): Telegram API layer 237, chat and forum fixes
+## Hawkgram 1.5.0: Telegram API layer 237, HTML widgets, chat and forum fixes
 
 - **Updated to Telegram API layer 237.** The schema moved from layer 229 to layer 237, adding 236 new types and
   methods in `pyrogram.raw`: the TON wallet, on-chain gifts, the channel feed, bot widgets, SIM binding and more (see
