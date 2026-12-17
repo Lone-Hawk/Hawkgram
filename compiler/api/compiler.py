@@ -283,7 +283,9 @@ def start(format: bool = False):
         d[qualtype].append(c.qualname)
 
         if c.section == "types":
-            key = c.namespace
+            # Base types live in the namespace of the type, not of the constructor:
+            # layer 237 has walletStakingInfo = wallet.StakingInfo.
+            key = c.typespace
 
             if key not in namespaces_to_types:
                 namespaces_to_types[key] = []

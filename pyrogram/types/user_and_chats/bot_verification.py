@@ -17,9 +17,9 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
-from typing import Optional
+from typing import List, Optional
 
-from pyrogram import raw, types
+from pyrogram import raw, types, utils
 from ..object import Object
 
 
@@ -28,25 +28,30 @@ class BotVerification(Object):
 
     Parameters:
         bot (:obj:`~pyrogram.types.User`):
-            Bot that is verified this user.
+            Bot that verified this user.
 
         custom_emoji_id (``int``):
             Custom emoji icon identifier.
 
-        description (``int``, *optional*):
+        description (``str``, *optional*):
             Additional description about the verification.
+
+        description_entities (List of :obj:`~pyrogram.types.MessageEntity`, *optional*):
+            Special entities like usernames, URLs, bot commands, etc. that appear in the description.
     """
 
     def __init__(
         self,
         *,
-        bot: int,
+        bot: "types.User",
         custom_emoji_id: int,
-        description: str
+        description: str = None,
+        description_entities: List["types.MessageEntity"] = None
     ):
         self.bot = bot
         self.custom_emoji_id = custom_emoji_id
         self.description = description
+        self.description_entities = description_entities
 
     @staticmethod
     def _parse(
@@ -57,8 +62,19 @@ class BotVerification(Object):
         if not verification:
             return None
 
+        description = getattr(verification, "description", None)
+
+        # Layer 237 sends a TextWithEntities; older layers sent a plain string.
+        if isinstance(description, str):
+            description, description_entities = description or None, None
+        else:
+            description, description_entities = utils.parse_text_with_entities(
+                client, description, users
+            ).values()
+
         return BotVerification(
             bot=types.User._parse(client, users.get(verification.bot_id)),
             custom_emoji_id=verification.icon,
-            description=verification.description
+            description=description,
+            description_entities=description_entities
         )
