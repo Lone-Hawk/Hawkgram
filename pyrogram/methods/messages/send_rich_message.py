@@ -102,7 +102,7 @@ class SendRichMessage:
             .. code-block:: python
 
                 await app.send_rich_message("me", html="<h1>Release notes</h1><ul><li>Faster</li><li>Smaller</li></ul>")
-                await app.send_rich_message("me", markdown="# Release notes\n\n- Faster\n- Smaller")
+                await app.send_rich_message("me", markdown="# Release notes\\n\\n- Faster\\n- Smaller")
 
                 from pyrogram.types import RichHeading, RichParagraph, RichDetails, RichButtonRow, RichButton
                 from pyrogram.enums import ButtonStyle

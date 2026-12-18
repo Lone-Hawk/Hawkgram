@@ -129,6 +129,8 @@ Meta
     topics/client-settings
     topics/speedups
     topics/text-formatting
+    topics/rich-messages
+    topics/widgets
     topics/synchronous
     topics/smart-plugins
     topics/storage-engines
