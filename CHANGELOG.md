@@ -3,7 +3,7 @@
 What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
 [README](README.md) has an overview of what it does differently.
 
-## Unreleased
+## Hawkgram 1.7.0: photos and videos in rich messages, fewer MongoDB requests
 
 - **Rich messages can have photos and videos.** The new `RichPhoto` and `RichVideo` blocks show a photo or video from a
   local file, a URL, a file_id or a file object, with an optional caption, credit and spoiler. They work inside other
