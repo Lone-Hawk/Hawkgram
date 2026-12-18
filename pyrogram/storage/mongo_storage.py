@@ -19,8 +19,8 @@
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
 import asyncio
-import inspect
 import time
+from collections import OrderedDict
 from typing import List, Tuple, Any
 
 from .dummy_client import DummyMongoClient
@@ -55,6 +55,11 @@ class MongoStorage(Storage):
     """
     lock: asyncio.Lock
     USERNAME_TTL = 8 * 60 * 60
+    # Peers kept in memory, those used last
+    PEER_CACHE_SIZE = 10_000
+    # An unchanged peer is written again after this many seconds. Has to stay well below USERNAME_TTL, which counts
+    # from the last write: a peer that keeps being seen must not expire.
+    PEER_REWRITE_INTERVAL = 60 * 60
 
     def __init__(
         self,
@@ -80,6 +85,32 @@ class MongoStorage(Storage):
         self._states = database['update_state']
         self._remove_peers = remove_peers
 
+        # What the database holds, so that it isn't asked or told again: every answer and update from Telegram brings
+        # its users and chats, nearly always unchanged. Only this client may write to the database while it runs.
+        self._fields = {}
+        # id -> ((id, access_hash, type, username, phone_number), time written), or ((id, access_hash, type), None)
+        # for a peer that was only read
+        self._peer_cache = OrderedDict()
+        # id -> [writes under way, the peer they write or None if they differ]
+        self._peer_writes = {}
+
+    def _clear_cache(self):
+        self._fields = {}
+        self._peer_cache.clear()
+
+    def _cache_peer(self, peer: tuple, written_at: int = None):
+        self._peer_cache[peer[0]] = (peer, written_at)
+        self._peer_cache.move_to_end(peer[0])
+
+        while len(self._peer_cache) > self.PEER_CACHE_SIZE:
+            self._peer_cache.popitem(last=False)
+
+    def _is_peer_written(self, peer: tuple, now: int) -> bool:
+        cached, written_at = self._peer_cache.get(peer[0], (None, None))
+
+        # A clock that went back gives a negative age: written again as well
+        return cached == peer and written_at is not None and 0 <= now - written_at < self.PEER_REWRITE_INTERVAL
+
     async def open(self):
         """
 
@@ -91,10 +122,13 @@ class MongoStorage(Storage):
         user_id   INTEGER,
         is_bot    INTEGER
         """
-        if await self._session.find_one({'_id': 0}, {}):
-            return
-        await self._session.insert_one(
-            {
+        # The session may have been changed by another process while this client was stopped
+        self._clear_cache()
+
+        session = await self._session.find_one({'_id': 0})
+
+        if not session:
+            session = {
                 '_id': 0,
                 'dc_id': 2,
                 'api_id': None,
@@ -105,7 +139,9 @@ class MongoStorage(Storage):
                 'is_bot': 0,
 
             }
-        )
+            await self._session.insert_one(session)
+
+        self._fields = dict(session)
 
     async def save(self):
         pass
@@ -117,17 +153,22 @@ class MongoStorage(Storage):
         # Errors are raised: a failure used to be ignored, leaving the logged out session (or the peers) in the
         # database while log_out() reported success. Collection.remove() doesn't exist in pymongo 4 or the async
         # drivers, so remove_peers never removed anything.
-        await self._session.delete_one({'_id': 0})
-        # The update states belong to the deleted session, like in a deleted session file
-        await self._states.delete_many({})
+        try:
+            await self._session.delete_one({'_id': 0})
+            # The update states belong to the deleted session, like in a deleted session file
+            await self._states.delete_many({})
 
-        if self._remove_peers:
-            await self._peer.delete_many({})
-            await self._usernames.delete_many({})
+            if self._remove_peers:
+                await self._peer.delete_many({})
+                await self._usernames.delete_many({})
+        finally:
+            # Also after a failure, which may have come after the session was deleted
+            self._clear_cache()
 
     async def update_peers(self, peers: List[Tuple[int, int, str, str, str]]):
         """(id, access_hash, type, username, phone_number)"""
         s = int(time.time())
+        peers = [peer for peer in map(tuple, peers) if not self._is_peer_written(peer, s)]
         bulk = [
             UpdateOne(
                 {'_id': i[0]},
@@ -143,9 +184,34 @@ class MongoStorage(Storage):
         ]
         if not bulk:
             return
-        await self._peer.bulk_write(
-            bulk
-        )
+
+        for peer in peers:
+            # What the database holds is unknown until the write is done
+            self._peer_cache.pop(peer[0], None)
+            writes = self._peer_writes.setdefault(peer[0], [0, peer])
+            writes[0] += 1
+
+            # Different writes of a peer at the same time may reach the database in any order: none is remembered
+            if writes[1] != peer:
+                writes[1] = None
+
+        written = False
+
+        try:
+            await self._peer.bulk_write(
+                bulk
+            )
+            written = True
+        finally:
+            for peer in peers:
+                writes = self._peer_writes[peer[0]]
+                writes[0] -= 1
+
+                if not writes[0]:
+                    del self._peer_writes[peer[0]]
+
+                if written and writes[1] == peer:
+                    self._cache_peer(peer, s)
 
     async def update_usernames(self, usernames: List[Tuple[int, str]]):
         s = int(time.time())
@@ -187,10 +253,19 @@ class MongoStorage(Storage):
         await self._states.delete_one({'_id': chat_id})
 
     async def get_peer_by_id(self, peer_id: int):
+        if peer_id in self._peer_cache:
+            self._peer_cache.move_to_end(peer_id)
+            return get_input_peer(*self._peer_cache[peer_id][0][:3])
+
         # id, access_hash, type
         r = await self._peer.find_one({'_id': peer_id}, {'_id': 1, 'access_hash': 1, 'type': 1})
         if not r:
             raise KeyError(f"ID not found: {peer_id}")
+
+        # A write that started or finished during the read is newer than what was read
+        if peer_id not in self._peer_cache and peer_id not in self._peer_writes:
+            self._cache_peer((r['_id'], r['access_hash'], r['type']))
+
         return get_input_peer(r['_id'], r['access_hash'], r['type'])
 
     async def get_peer_by_username(self, username: str):
@@ -226,37 +301,40 @@ class MongoStorage(Storage):
 
         return get_input_peer(r['_id'], r['access_hash'], r['type'])
 
-    async def _get(self):
-        attr = inspect.stack()[2].function
-        d = await self._session.find_one({'_id': 0}, {attr: 1})
-        if not d:
+    async def _accessor(self, field: str, value: Any = object):
+        if value is not object:
+            await self._session.update_one({'_id': 0}, {'$set': {field: value}}, upsert=True)
+            self._fields[field] = value
             return
-        return d[attr]
 
-    async def _set(self, value: Any):
-        attr = inspect.stack()[2].function
-        await self._session.update_one({'_id': 0}, {'$set': {attr: value}}, upsert=True)
+        if field not in self._fields:
+            session = await self._session.find_one({'_id': 0})
 
-    async def _accessor(self, value: Any = object):
-        return await self._get() if value is object else await self._set(value)
+            if not session:
+                return
+
+            # Fields written in the meantime are newer than what was read
+            self._fields = {**session, **self._fields}
+
+        return self._fields[field]
 
     async def dc_id(self, value: int = object):
-        return await self._accessor(value)
+        return await self._accessor('dc_id', value)
 
     async def api_id(self, value: int = object):
-        return await self._accessor(value)
+        return await self._accessor('api_id', value)
 
     async def test_mode(self, value: bool = object):
-        return await self._accessor(value)
+        return await self._accessor('test_mode', value)
 
     async def auth_key(self, value: bytes = object):
-        return await self._accessor(value)
+        return await self._accessor('auth_key', value)
 
     async def date(self, value: int = object):
-        return await self._accessor(value)
+        return await self._accessor('date', value)
 
     async def user_id(self, value: int = object):
-        return await self._accessor(value)
+        return await self._accessor('user_id', value)
 
     async def is_bot(self, value: bool = object):
-        return await self._accessor(value)
+        return await self._accessor('is_bot', value)

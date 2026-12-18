@@ -3,6 +3,16 @@
 What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
 [README](README.md) has an overview of what it does differently.
 
+## Unreleased
+
+- **MongoDB sessions ask the database far less.** Every answer and update from Telegram lists the users and chats in
+  it, and all of them were written to the database each time, even when nothing about them had changed. Only new and
+  changed ones are written now, plus an unchanged one once an hour so its username stays valid. The session's own
+  values (data center, login key and so on) are read once when the client starts, and the 10,000 users and chats used
+  last are kept in memory, so sending to them needs no lookup by ID. The data in the database keeps its format.
+- **Run one client per MongoDB session at a time.** Because of the above, a running client doesn't notice when
+  something else changes its session in the database. It reads the session again when it starts.
+
 ## Hawkgram 1.6.0: rich messages from blocks
 
 - **Rich messages can be built from blocks.** Before, a rich message could only be written in HTML or Markdown,

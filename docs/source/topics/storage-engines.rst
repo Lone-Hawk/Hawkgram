@@ -108,6 +108,11 @@ Using motor (Deprecated, but still works):
 This storage engine is backed by MongoDB, a session will be created and saved to mongodb database. Any subsequent client
 restart will make Hawkgram search for a database named that way and the session database will be automatically loaded.
 
+.. note::
+
+    While a client runs, it keeps its session and the users and chats it used last in memory, and doesn't notice when
+    something else changes them in the database. Use a session in one running client at a time.
+
 Session Strings
 ---------------
 

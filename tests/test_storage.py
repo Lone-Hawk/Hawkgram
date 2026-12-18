@@ -20,6 +20,7 @@
 
 import asyncio
 import sqlite3
+from collections import defaultdict
 
 import pytest
 
@@ -190,16 +191,31 @@ class FakeCollection:
         self.documents.clear()
 
 
+class FakeMongoClient:
+    """Like the async drivers' clients: client[name] is a database, whose collections are made on first use"""
+
+    def __init__(self, collection=None):
+        self.collection = collection
+
+    def __getitem__(self, name):
+        return defaultdict(self.collection)
+
+    def get_database(self, name=None):
+        return self[name]
+
+    async def start_session(self):
+        raise NotImplementedError
+
+
 def mongo_storage(remove_peers, fail=False):
     pytest.importorskip("pymongo")
     from pyrogram.storage.mongo_storage import MongoStorage
 
-    storage = MongoStorage.__new__(MongoStorage)
+    storage = MongoStorage("account", FakeMongoClient(lambda: None), remove_peers)
     storage._session = FakeCollection([{"_id": 0, "auth_key": b"key"}], fail=fail)
     storage._states = FakeCollection([{"_id": 0, "pts": 1}])
     storage._peer = FakeCollection([{"_id": 1}])
     storage._usernames = FakeCollection([{"_id": "alias", "peer_id": 1}])
-    storage._remove_peers = remove_peers
 
     return storage
 
@@ -241,6 +257,7 @@ class MemoryCollection:
 
     def __init__(self):
         self.documents = {}
+        self.requests = []  # names of the requests sent to the server
 
     @staticmethod
     def _matches(document, query):
@@ -250,6 +267,7 @@ class MemoryCollection:
         return next((d for d in self.documents.values() if self._matches(d, query)), None)
 
     async def find_one(self, query, projection=None):
+        self.requests.append("find_one")
         document = self._first(query)
         return dict(document) if document is not None else None
 
@@ -279,6 +297,8 @@ class MemoryCollection:
     async def bulk_write(self, operations):
         from pymongo import DeleteMany, UpdateOne
 
+        self.requests.append("bulk_write")
+
         for operation in operations:
             if isinstance(operation, UpdateOne):
                 await self.update_one(operation._filter, operation._doc, operation._upsert)
@@ -296,22 +316,12 @@ def memory_mongo_storage():
     pytest.importorskip("pymongo")
     from pyrogram.storage.mongo_storage import MongoStorage
 
-    storage = MongoStorage.__new__(MongoStorage)
-    storage.name = "account"
-    storage.lock = asyncio.Lock()
-    storage._session = MemoryCollection()
-    storage._peer = MemoryCollection()
-    storage._usernames = MemoryCollection()
-    storage._states = MemoryCollection()
-    storage._remove_peers = False
-
-    return storage
+    return MongoStorage("account", FakeMongoClient(MemoryCollection))
 
 
 @pytest.mark.asyncio
 async def test_mongo_session_fields_round_trip():
-    # Each accessor finds its field name from the call stack (inspect.stack): a refactor that changes the call
-    # depth would read and write the wrong fields
+    # Every accessor must read and write its own field, in the cache and in the database
     storage = memory_mongo_storage()
     await storage.open()
     await storage.open()  # a second open keeps the existing session
@@ -400,6 +410,258 @@ async def test_mongo_secondary_usernames_and_expiry(monkeypatch):
     for username in ("alice", "alice_new"):
         with pytest.raises(KeyError):
             await storage.get_peer_by_username(username)
+
+
+@pytest.mark.asyncio
+async def test_mongo_session_fields_are_read_from_the_database_once():
+    storage = memory_mongo_storage()
+    await storage.open()
+    await storage.auth_key(b"k" * 256)
+    storage._session.requests.clear()
+
+    # Each read was a request (and a walk of the whole call stack)
+    for _ in range(3):
+        assert await storage.dc_id() == 2
+        assert await storage.auth_key() == b"k" * 256
+        assert await storage.test_mode() is None  # None is a value too, not something to look up again
+
+    assert storage._session.requests == []
+
+
+@pytest.mark.asyncio
+async def test_mongo_session_fields_without_open():
+    storage = memory_mongo_storage()
+    assert await storage.dc_id() is None  # no session yet
+
+    storage._session.documents[0] = {"_id": 0, "dc_id": 4, "user_id": 7}
+    assert await storage.dc_id() == 4
+
+    # Written before the rest was read: the written value stays
+    storage = memory_mongo_storage()
+    storage._session.documents[0] = {"_id": 0, "dc_id": 4, "user_id": 7}
+    await storage.dc_id(5)
+    assert await storage.user_id() == 7 and await storage.dc_id() == 5
+
+
+@pytest.mark.asyncio
+async def test_mongo_session_field_written_during_a_read_stays():
+    storage = memory_mongo_storage()
+    storage._session.documents[0] = {"_id": 0, "dc_id": 4, "user_id": 7}
+    find_one = storage._session.find_one
+    release = asyncio.Event()
+
+    async def slow_answer(*args):
+        document = await find_one(*args)
+        await release.wait()
+        return document
+
+    storage._session.find_one = slow_answer
+    read = asyncio.ensure_future(storage.user_id())
+    await asyncio.sleep(0)
+    await storage.dc_id(5)
+    release.set()
+
+    # The answer still has the DC from before the write
+    assert await read == 7 and await storage.dc_id() == 5
+
+
+@pytest.mark.asyncio
+async def test_mongo_failed_session_write_is_not_remembered():
+    storage = memory_mongo_storage()
+    await storage.open()
+
+    async def update_one(*args, **kwargs):
+        raise ConnectionError("database unreachable")
+
+    storage._session.update_one = update_one
+
+    with pytest.raises(ConnectionError):
+        await storage.dc_id(5)
+
+    assert await storage.dc_id() == 2
+
+
+@pytest.mark.asyncio
+async def test_mongo_open_and_delete_forget_the_session():
+    storage = memory_mongo_storage()
+    await storage.open()
+    await storage.auth_key(b"old")
+
+    # Another process logged in again while this client was stopped
+    storage._session.documents[0]["auth_key"] = b"new"
+    await storage.open()
+    assert await storage.auth_key() == b"new"
+
+    # After log_out() the key must not come back from memory
+    await storage.delete()
+    assert await storage.auth_key() is None
+    await storage.open()
+    assert await storage.auth_key() == b""
+
+
+@pytest.mark.asyncio
+async def test_mongo_unchanged_peers_are_not_written_again():
+    storage = memory_mongo_storage()
+    alice = (11, 110, "user", "alice", "15550001")
+    news = (-1000000000022, 220, "channel", "news", None)
+
+    for _ in range(5):
+        await storage.update_peers([alice, news])
+
+    # Every answer and update from Telegram brings its users and chats: all of them were written each time
+    assert storage._peer.requests == ["bulk_write"]
+
+    # They are read from memory too
+    assert (await storage.get_peer_by_id(11)).access_hash == 110
+    assert storage._peer.requests == ["bulk_write"]
+
+    # A change in any field is written, and only for that peer
+    del storage._peer.documents[-1000000000022]
+
+    for changed in ((11, 111, "user", "alice", "15550001"), (11, 111, "bot", "alice", "15550001"),
+                    (11, 111, "bot", "alice2", "15550001"), (11, 111, "bot", "alice2", None)):
+        storage._peer.requests.clear()
+        await storage.update_peers([changed, news])
+
+        document = storage._peer.documents[11]
+        assert storage._peer.requests == ["bulk_write"]
+        assert (11, document["access_hash"], document["type"], document["username"],
+                document["phone_number"]) == changed
+
+    assert -1000000000022 not in storage._peer.documents
+    assert (await storage.get_peer_by_id(11)).access_hash == 111
+
+
+@pytest.mark.asyncio
+async def test_mongo_unchanged_peers_keep_their_username_fresh(monkeypatch):
+    from pyrogram.storage import mongo_storage as module
+
+    storage = memory_mongo_storage()
+    now = [1_000_000]
+    monkeypatch.setattr(module.time, "time", lambda: now[0])
+
+    # A peer that keeps being seen must never reach USERNAME_TTL, which counts from its last write
+    for _ in range(48):
+        await storage.update_peers([(11, 110, "user", "alice", None)])
+        assert (await storage.get_peer_by_username("alice")).user_id == 11
+        now[0] += 30 * 60
+
+    assert storage._peer.requests.count("bulk_write") <= 24
+
+
+@pytest.mark.asyncio
+async def test_mongo_failed_peer_write_is_sent_again():
+    storage = memory_mongo_storage()
+    bulk_write = storage._peer.bulk_write
+
+    async def fail(operations):
+        raise ConnectionError("database unreachable")
+
+    storage._peer.bulk_write = fail
+
+    with pytest.raises(ConnectionError):
+        await storage.update_peers([(11, 110, "user", "alice", None)])
+
+    storage._peer.bulk_write = bulk_write
+    await storage.update_peers([(11, 110, "user", "alice", None)])
+
+    assert storage._peer.documents[11]["access_hash"] == 110
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lands_last", [0, 1])
+@pytest.mark.parametrize("seen_next", [0, 1])
+async def test_mongo_overlapping_writes_of_a_peer_are_not_trusted(lands_last, seen_next):
+    storage = memory_mongo_storage()
+    bulk_write = storage._peer.bulk_write
+    release = [asyncio.Event(), asyncio.Event()]
+    waiting = iter(release)
+
+    async def slow(operations):
+        await next(waiting).wait()
+        await bulk_write(operations)
+
+    storage._peer.bulk_write = slow
+
+    peers = [(11, 110, "user", "first", None), (11, 110, "user", "second", None)]
+    writes = []
+
+    for peer in peers:
+        writes.append(asyncio.ensure_future(storage.update_peers([peer])))
+        await asyncio.sleep(0)
+
+    for index in (1 - lands_last, lands_last):
+        release[index].set()
+        await writes[index]
+
+    storage._peer.bulk_write = bulk_write
+    assert storage._peer.documents[11]["username"] == peers[lands_last][3]
+
+    # Writes sent at the same time can reach the database in any order, so neither is taken for what it holds: the
+    # next sighting is written, whichever it is
+    storage._peer.requests.clear()
+    await storage.update_peers([peers[seen_next]])
+    assert storage._peer.requests == ["bulk_write"]
+    assert storage._peer.documents[11]["username"] == peers[seen_next][3]
+
+
+@pytest.mark.asyncio
+async def test_mongo_peers_read_from_the_database_are_kept():
+    storage = memory_mongo_storage()
+    storage._peer.documents[11] = {"_id": 11, "access_hash": 110, "type": "user", "username": "old",
+                                   "phone_number": None, "last_update_on": 0}
+
+    first = await storage.get_peer_by_id(11)
+    first.access_hash = 0  # callers get their own object, not the one in the cache
+    assert (await storage.get_peer_by_id(11)).access_hash == 110
+    assert storage._peer.requests == ["find_one"]
+
+    # Only the hash and type were read: it still has to be written when seen, also if those are the same
+    await storage.update_peers([(11, 110, "user", "alice", None)])
+    assert storage._peer.documents[11]["username"] == "alice"
+
+    # Peers that aren't found are looked up again
+    for _ in range(2):
+        with pytest.raises(KeyError):
+            await storage.get_peer_by_id(99)
+
+    storage._peer.documents[99] = {"_id": 99, "access_hash": 990, "type": "user"}
+    assert (await storage.get_peer_by_id(99)).access_hash == 990
+
+
+@pytest.mark.asyncio
+async def test_mongo_peer_cache_is_bounded():
+    storage = memory_mongo_storage()
+    storage.PEER_CACHE_SIZE = 3
+
+    for peer_id in (1, 2, 3):
+        await storage.update_peers([(peer_id, peer_id * 10, "user", None, None)])
+
+    await storage.get_peer_by_id(1)  # used last, so 2 goes first
+    await storage.update_peers([(4, 40, "user", None, None)])
+    storage._peer.requests.clear()
+
+    assert len(storage._peer_cache) == 3
+    assert (await storage.get_peer_by_id(1)).access_hash == 10
+    assert storage._peer.requests == []
+    assert (await storage.get_peer_by_id(2)).access_hash == 20
+    assert storage._peer.requests == ["find_one"]
+
+
+@pytest.mark.asyncio
+async def test_mongo_removed_peers_are_forgotten():
+    storage = memory_mongo_storage()
+    storage._remove_peers = True
+    peer = (11, 110, "user", "alice", None)
+
+    await storage.update_peers([peer])
+    await storage.delete()
+
+    with pytest.raises(KeyError):
+        await storage.get_peer_by_id(11)
+
+    await storage.update_peers([peer])
+    assert storage._peer.documents[11]["access_hash"] == 110
 
 
 @pytest.mark.asyncio
