@@ -3,6 +3,27 @@
 What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
 [README](README.md) has an overview of what it does differently.
 
+## Hawkgram 1.6.0: rich messages from blocks
+
+- **Rich messages can be built from blocks.** Before, a rich message could only be written in HTML or Markdown,
+  so collapsible sections, styled buttons inside the message and footers needed raw Telegram objects. New types
+  build it piece by piece: `RichHeading`, `RichParagraph`, `RichFooter`, `RichDivider`, `RichQuote` (can start
+  collapsed), `RichDetails` (a title that opens when tapped), `RichList`, `RichCode`, `RichMath` and
+  `RichButtonRow` with `RichButton` (links, callbacks, Web Apps, copy-to-clipboard or a user's profile, in the
+  primary, danger, success or link style). Texts in blocks use the usual Markdown and HTML formatting. Pass them as
+  `blocks=` to `send_rich_message`, `edit_rich_message` and `InputRichMessageContent`, or wrap them in the new
+  `InputRichMessage` to choose a parse mode. Raw page blocks still work inside the list, for blocks with no type
+  of their own yet.
+- **Ephemeral messages can be rich messages.** `send_ephemeral_message` and `edit_ephemeral_message` take a
+  `rich_message`. Pass a text too and apps that can't show rich messages show the text instead. `text` is now
+  optional, but one of the two is required.
+- **Lists of blocks without content are read correctly.** When a list of Telegram objects ended with one or two
+  objects that carry no data, such as a divider at the very end of a received message, Hawkgram read them as
+  numbers and misread everything after them. It now always reads such lists as objects. Reading lists is also a
+  little faster, because the rest of the data is no longer measured for each list.
+- `enums.ButtonStyle` has a new `LINK` style, for buttons in rich messages (other buttons show the default style),
+  and the new `enums.RichBlockAlignment` places a row of buttons left, centered or right.
+
 ## Hawkgram 1.5.0: Telegram API layer 237, HTML widgets, chat and forum fixes
 
 - **Updated to Telegram API layer 237.** The schema moved from layer 229 to layer 237, adding 236 new types and
