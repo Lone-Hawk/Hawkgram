@@ -150,23 +150,28 @@ def _chats():
     T.MessageActionWalletTonConnectRequest(session_id=1, expires=2),
 ])
 async def test_new_service_actions_parse(action):
+    from .test_layer_229 import CHANNEL_ID
+
     message = await types.Message._parse(FakeClient(), wire(T.MessageService(
         id=1, peer_id=_peer(), date=1, action=action
     )), {BOT_ID: raw_bot()}, _chats())
 
-    assert message.id == 1
+    # No service type of its own yet: the message still arrives, in its chat, instead of the update being dropped
+    assert message.id == 1 and message.chat.id == CHANNEL_ID
+    assert message.service is None
 
 
 @pytest.mark.asyncio
-async def test_new_entity_and_media_parse():
+async def test_ton_address_entity_parses_as_unknown():
+    # Widget media is covered by tests/test_widgets.py; the TON address entity has no type of its own yet
     message = await types.Message._parse(FakeClient(), wire(T.Message(
-        id=2, peer_id=_peer(), date=1, message="EQabc",
-        entities=[T.MessageEntityTonAddress(offset=0, length=5)],
-        media=T.MessageMediaWidget(width=100, height=50, payload=b"p")
+        id=2, peer_id=_peer(), date=1, message="Pay EQabc",
+        entities=[T.MessageEntityTonAddress(offset=4, length=5)]
     )), {}, _chats())
 
-    assert message.id == 2
-    assert message.entities[0].type == enums.MessageEntityType.UNKNOWN
+    assert message.text == "Pay EQabc"
+    entity = message.entities[0]
+    assert entity.type == enums.MessageEntityType.UNKNOWN and (entity.offset, entity.length) == (4, 5)
 
 
 def test_new_rich_text_parses():
@@ -196,3 +201,27 @@ def test_vector_of_objects_without_fields_round_trips(obj):
     assert wire(obj) == wire(wire(obj))
     items = getattr(wire(obj), "blocks", None) or wire(obj).texts
     assert all(isinstance(item, (T.PageBlockDivider, T.TextEmpty)) for item in items)
+
+
+def test_vector_reads_with_and_without_an_item_type():
+    from io import BytesIO
+
+    from pyrogram.raw.core import BoolFalse, BoolTrue, Int, Long, Vector
+
+    def vector(*items: bytes) -> BytesIO:
+        return BytesIO(Int(len(items)) + b"".join(items))
+
+    # Bare vectors returned by queries (e.g. messages.GetMessagesViews) have no item type: it is guessed from the
+    # bytes left per item
+    assert Vector.read(vector(Int(1), Int(-2), Int(3))) == [1, -2, 3]
+    assert Vector.read(vector(Long(2 ** 40), Long(-5))) == [2 ** 40, -5]
+    assert Vector.read(vector(BoolTrue(), BoolFalse())) == [True, False]
+    assert Vector.read(vector(T.PageBlockParagraph(text=T.TextPlain(text="x")).write())) == [
+        T.PageBlockParagraph(text=T.TextPlain(text="x"))
+    ]
+    assert Vector.read(vector()) == []
+
+    # With a type the bytes that follow don't matter: one Int followed by 4 more bytes would be guessed as a Long
+    data = BytesIO(Int(1) + Int(7) + Int(99))
+    assert Vector.read(data, Int) == [7]
+    assert Int.read(data) == 99

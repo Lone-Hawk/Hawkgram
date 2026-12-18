@@ -484,3 +484,103 @@ def test_progress_throttle(monkeypatch):
 def test_invalid_progress_interval_is_refused(tmp_path, interval):
     with pytest.raises(ValueError):
         pyrogram.Client("transfers", api_id=1, api_hash="0" * 32, in_memory=True, progress_interval=interval)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# stream_media
+# ---------------------------------------------------------------------------------------------------------------
+
+def streaming_client(chunks=(b"a", b"b", b"c"), fail_after=None):
+    """A client whose get_file yields the given chunks (optionally failing after some), recording its calls"""
+    from .test_layer_229 import FakeClient
+
+    client = FakeClient()
+    client.get_file_calls = []
+    client.get_file_closed = []
+
+    async def get_file(file_id, file_size=0, limit=0, offset=0, *args, **kwargs):
+        client.get_file_calls.append((file_id, file_size, limit, offset))
+        try:
+            for i, chunk in enumerate(chunks):
+                if fail_after is not None and i == fail_after:
+                    raise ConnectionError("download broke off")
+                yield chunk
+        finally:
+            client.get_file_closed.append(True)
+
+    client.get_file = get_file
+
+    return client
+
+
+def document_message(file_size):
+    return pyrogram.types.Message(
+        id=1,
+        document=pyrogram.types.Document(file_id=document_file_id().encode(), file_unique_id="u", file_size=file_size)
+    )
+
+
+async def collect(stream):
+    return [chunk async for chunk in stream]
+
+
+@pytest.mark.asyncio
+async def test_stream_media_yields_the_chunks_of_a_message():
+    client = streaming_client()
+
+    assert await collect(client.stream_media(document_message(3 * CHUNK_SIZE), limit=2, offset=1)) == [b"a", b"b", b"c"]
+
+    file_id, file_size, limit, offset = client.get_file_calls[0]
+    assert file_id.media_id == document_file_id().media_id
+    assert (file_size, limit, offset) == (3 * CHUNK_SIZE, 2, 1)
+
+
+@pytest.mark.asyncio
+async def test_stream_media_accepts_a_file_id_and_counts_negative_offsets_from_the_end():
+    client = streaming_client()
+
+    await collect(client.stream_media(document_file_id().encode()))
+    assert client.get_file_calls[0][1:] == (0, 0, 0)
+
+    # 3.5 MiB is 4 chunks: offset -1 starts at the last one
+    await collect(client.stream_media(document_message(int(3.5 * CHUNK_SIZE)), offset=-1))
+    assert client.get_file_calls[1][3] == 3
+
+
+@pytest.mark.asyncio
+async def test_stream_media_rejects_what_it_cant_stream():
+    client = streaming_client()
+
+    with pytest.raises(ValueError):
+        await collect(client.stream_media(pyrogram.types.Message(id=1, text="no media")))
+
+    # A file id carries no size, so there is no end to count back from
+    with pytest.raises(ValueError):
+        await collect(client.stream_media(document_file_id().encode(), offset=-1))
+
+    assert client.get_file_calls == []
+
+
+@pytest.mark.asyncio
+async def test_stream_media_raises_download_errors():
+    # The bots rely on a broken stream raising, instead of quietly ending early with part of the file
+    client = streaming_client(fail_after=1)
+    received = []
+
+    with pytest.raises(ConnectionError):
+        async for chunk in client.stream_media(document_message(3 * CHUNK_SIZE)):
+            received.append(chunk)
+
+    assert received == [b"a"]
+
+
+@pytest.mark.asyncio
+async def test_stream_media_stops_the_download_when_the_reader_stops():
+    client = streaming_client()
+    stream = client.stream_media(document_message(3 * CHUNK_SIZE))
+
+    assert await stream.__anext__() == b"a"
+    await stream.aclose()
+
+    # Closing the stream closes get_file at once, which stops the requests of a parallel download
+    assert client.get_file_closed == [True]

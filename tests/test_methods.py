@@ -25,7 +25,9 @@ from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
+import pytest_asyncio
 
+import pyrogram
 from pyrogram import errors, raw, types, utils
 from pyrogram.raw.core.primitives import Long
 from pyrogram.session.internals import MsgId
@@ -924,3 +926,94 @@ async def test_requests_done_in_parts_are_repeated(client, call, before, request
         assert isinstance(result, T.Updates)
     else:
         assert result == expected
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# resolve_peer (the real method: the other tests replace it with a fake)
+# ---------------------------------------------------------------------------------------------------------------
+
+class PeerResolvingClient(FakeClient):
+    """Uses the real resolve_peer, and caches the users and chats of answers like the real invoke does"""
+
+    resolve_peer = pyrogram.Client.resolve_peer
+
+    async def invoke(self, query, *args, **kwargs):
+        r = await super().invoke(query, *args, **kwargs)
+        await self.fetch_peers(getattr(r, "users", []))
+        await self.fetch_peers(getattr(r, "chats", []))
+        return r
+
+
+@pytest_asyncio.fixture
+async def resolving_client():
+    client = PeerResolvingClient()
+    await client.storage.open()
+    client.is_connected = True
+
+    await client.fetch_peers([
+        T.User(id=USER_ID, access_hash=7, first_name="Alice", username="alice", phone="15550001"),
+        T.Chat(id=55, title="Basic group", photo=T.ChatPhotoEmpty(), participants_count=2, date=1, version=1),
+        T.Channel(id=CHANNEL_RAW_ID, access_hash=9, title="Channel", photo=T.ChatPhotoEmpty(), date=1),
+    ])
+
+    yield client
+
+    await client.storage.close()
+
+
+@pytest.mark.asyncio
+async def test_resolve_peer_from_storage(resolving_client):
+    client = resolving_client
+    alice = T.InputPeerUser(user_id=USER_ID, access_hash=7)
+
+    assert await client.resolve_peer(USER_ID) == alice
+    assert await client.resolve_peer(-55) == T.InputPeerChat(chat_id=55)
+    assert await client.resolve_peer(CHANNEL_ID) == T.InputPeerChannel(channel_id=CHANNEL_RAW_ID, access_hash=9)
+    assert await client.resolve_peer("me") == T.InputPeerSelf()
+    assert await client.resolve_peer("self") == T.InputPeerSelf()
+
+    # Usernames, links and phone numbers are normalized before the lookup
+    for peer in ("alice", "@Alice", " alice ", "https://t.me/alice", "+1 555 0001", "15550001"):
+        assert await client.resolve_peer(peer) == alice, peer
+
+    assert client.requests == []  # all of it came from the storage
+
+
+@pytest.mark.asyncio
+async def test_resolve_peer_asks_telegram_about_unknown_peers(resolving_client):
+    client = resolving_client
+    bob = T.User(id=4242, access_hash=42, first_name="Bob", username="bob")
+
+    client.responses = [T.contacts.ResolvedPeer(peer=T.PeerUser(user_id=4242), chats=[], users=[bob])]
+    assert await client.resolve_peer("@bob") == T.InputPeerUser(user_id=4242, access_hash=42)
+    assert client.requests[-1] == raw.functions.contacts.ResolveUsername(username="bob")
+
+    carol = T.User(id=4343, access_hash=43, first_name="Carol")
+    client.responses = [[carol]]
+    assert await client.resolve_peer(4343) == T.InputPeerUser(user_id=4343, access_hash=43)
+    assert isinstance(client.requests[-1], raw.functions.users.GetUsers)
+
+    other = T.Channel(id=777, access_hash=77, title="Other", photo=T.ChatPhotoEmpty(), date=1)
+    client.responses = [T.messages.Chats(chats=[other])]
+    assert await client.resolve_peer(utils.get_channel_id(777)) == T.InputPeerChannel(channel_id=777, access_hash=77)
+    assert isinstance(client.requests[-1], raw.functions.channels.GetChannels)
+
+
+@pytest.mark.asyncio
+async def test_resolve_peer_unknown_peers_raise_peer_id_invalid(resolving_client):
+    client = resolving_client
+
+    with pytest.raises(errors.PeerIdInvalid):
+        await client.resolve_peer("+1 999 999")  # phone numbers are never looked up on Telegram
+
+    client.responses = [[]]  # Telegram doesn't know the user either
+    with pytest.raises(errors.PeerIdInvalid):
+        await client.resolve_peer(9999)
+
+
+@pytest.mark.asyncio
+async def test_resolve_peer_needs_a_started_client():
+    client = PeerResolvingClient()
+
+    with pytest.raises(ConnectionError):
+        await client.resolve_peer("me")
