@@ -178,3 +178,21 @@ def test_new_rich_text_parses():
     parsed = types.RichMessage._parse(None, rich)
 
     assert parsed.text == "EQabc"
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Vectors of objects without fields
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("obj", [
+    T.PageListItemBlocks(blocks=[T.PageBlockDivider()]),
+    T.PageListOrderedItemBlocks(blocks=[T.PageBlockDivider()]),
+    T.PageBlockDetails(title=T.TextEmpty(), blocks=[T.PageBlockDivider(), T.PageBlockDivider()]),
+    T.TextConcat(texts=[T.TextEmpty()]),
+])
+def test_vector_of_objects_without_fields_round_trips(obj):
+    # Vector.read used to guess the item type from the bytes left per item: one object without fields at the end
+    # of the data (4 bytes) was read as an Int, two (8 bytes) as a Long, and everything after it went wrong.
+    assert wire(obj) == wire(wire(obj))
+    items = getattr(wire(obj), "blocks", None) or wire(obj).texts
+    assert all(isinstance(item, (T.PageBlockDivider, T.TextEmpty)) for item in items)

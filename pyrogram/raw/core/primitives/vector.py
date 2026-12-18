@@ -60,15 +60,17 @@ class Vector(bytes, TLObject):
     @classmethod
     def read(cls, data: BytesIO, t: Any = None, *args: Any) -> List:
         count = Int.read(data)
+
+        if t:
+            return List(t.read(data) for _ in range(count))
+
+        # Unknown item type: guess it from the bytes left per item. Generated code always passes the type of
+        # vector fields; this is for bare vectors returned by queries (e.g. messages.GetMessagesViews).
         left = len(data.read())
         size = (left / count) if count else 0
         data.seek(-left, 1)
 
-        return List(
-            t.read(data) if t
-            else Vector.read_bare(data, size)
-            for _ in range(count)
-        )
+        return List(Vector.read_bare(data, size) for _ in range(count))
 
     def __new__(cls, value: list, t: Any = None) -> bytes:  # type: ignore
         return b"".join(

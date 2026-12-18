@@ -94,6 +94,22 @@ def camel(s: str):
 
 
 # noinspection PyShadowingBuiltins, PyShadowingNames
+def vector_item_reader(sub_type: str) -> str:
+    """The argument telling Vector.read how to read the items of a vector field.
+
+    Without one, Vector.read guesses from the bytes left per item, which misreads a vector of objects without
+    fields (e.g. [pageBlockDivider]) at the end of the data as Ints or Longs. Bare types (future_salt, message)
+    have no constructor id to read, so they keep the guess.
+    """
+    if sub_type in CORE_TYPES:
+        return f", {sub_type.title()}"
+
+    if sub_type.split(".")[-1][:1].isupper():
+        return ", TLObject"
+
+    return ""
+
+
 def get_type_hint(type: str) -> str:
     is_flag = FLAGS_RE.match(type)
     is_core = False
@@ -492,7 +508,7 @@ def start(format: bool = False):
 
                     read_types += "\n        "
                     read_types += "{} = TLObject.read(b{}) if flags{} & (1 << {}) else []\n        ".format(
-                        arg_name, f", {sub_type.title()}" if sub_type in CORE_TYPES else "", number, index
+                        arg_name, vector_item_reader(sub_type), number, index
                     )
                 else:
                     write_types += "\n        "
@@ -518,7 +534,7 @@ def start(format: bool = False):
 
                     read_types += "\n        "
                     read_types += "{} = TLObject.read(b{})\n        ".format(
-                        arg_name, f", {sub_type.title()}" if sub_type in CORE_TYPES else ""
+                        arg_name, vector_item_reader(sub_type)
                     )
                 else:
                     write_types += "\n        "
