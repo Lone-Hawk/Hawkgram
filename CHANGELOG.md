@@ -3,7 +3,7 @@
 What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
 [README](README.md) has an overview of what it does differently.
 
-## Unreleased
+## Hawkgram 1.8.0: complete rich messages
 
 - **Every kind of rich message block can be built without raw Telegram objects.** New blocks:
   - `RichAnimation` (GIFs), `RichAudio`, `RichVoice` and `RichDocument`. Like `RichPhoto` and `RichVideo`, they take a
