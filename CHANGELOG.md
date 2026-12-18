@@ -3,6 +3,14 @@
 What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
 [README](README.md) has an overview of what it does differently.
 
+## Hawkgram 1.8.1: sending received rich messages again
+
+- **Received rich messages can be sent again when they contain hashtags, mentions or links that Telegram detected.**
+  Hawkgram sent these back in a form that only Telegram uses, so Telegram could refuse the message. The same goes for
+  maps, login buttons and buttons that open a user's profile. Users mentioned by name keep their mention. This applies
+  to sending, editing, drafts, ephemeral messages, inline results, translating and composing, with a whole message as
+  well as with blocks from `rich_blocks`.
+
 ## Hawkgram 1.8.0: complete rich messages
 
 - **Every kind of rich message block can be built without raw Telegram objects.** New blocks:

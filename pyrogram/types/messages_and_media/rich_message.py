@@ -177,7 +177,10 @@ class RichMessage(Object):
         )
 
     def write(self) -> "raw.types.InputRichMessage":
-        """Convert this rich message back into a sendable input, e.g. to send a translated or AI-composed message."""
+        """Put this rich message back into an input, e.g. to send a translated or AI-composed message.
+
+        Its blocks are still the received ones; ``_build_input`` converts those that can't be sent as they are.
+        """
         source = self._raw
 
         photos = [
@@ -220,6 +223,14 @@ class RichMessage(Object):
                 input_rich_message = await rich_message.write(client)
             else:
                 input_rich_message = rich_message.write()
+
+            # Received content, as a whole message or inside blocks, has types that can't be sent
+            if isinstance(input_rich_message, raw.types.InputRichMessage):
+                from ..rich_messages.sendable import SendableConverter
+
+                converter = SendableConverter(client)
+                input_rich_message.blocks = await converter.convert(input_rich_message.blocks)
+                input_rich_message.users = list(converter.mentioned.values()) or None
 
             if is_rtl is not None:
                 input_rich_message.rtl = is_rtl or None

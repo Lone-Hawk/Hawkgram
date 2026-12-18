@@ -25,11 +25,12 @@ from datetime import datetime
 import pytest
 
 from pyrogram import enums, raw, types
+from pyrogram.errors import PeerIdInvalid
 from pyrogram.file_id import FileType
 from pyrogram.parser.rich_text import parse_rich_text, rich_text_to_entities
 
-from .test_layer_229 import USER_ID, FakeClient, wire
-from .test_rich_blocks import concat, file_id, input_photo, photo_file_id, plain
+from .test_layer_229 import CHANNEL_ID, USER_ID, FakeClient, wire
+from .test_rich_blocks import concat, file_id, input_photo, photo_file_id, plain, sent_channel_message, sent_ephemeral
 
 T = raw.types
 E = enums.MessageEntityType
@@ -59,6 +60,14 @@ DOCUMENTS = [
     raw_document(5, T.DocumentAttributeAudio(duration=5, voice=True)),
     raw_document(6),
 ]
+
+
+def same(first, second):
+    """Compare raw objects (or lists of them) by what is sent: == doesn't look at their types."""
+    if isinstance(first, list):
+        return len(first) == len(second) and all(map(same, first, second))
+
+    return first.write() == second.write()
 
 
 def received(*blocks, photos=PHOTOS, documents=DOCUMENTS):
@@ -142,7 +151,7 @@ async def test_received_block_is_the_type_that_sends_it(client, block):
 
     # Sending it again gives the same message, files included
     again = wire(await types.InputRichMessage(blocks=[parsed]).write(client))
-    assert again == sent and client.requests == []
+    assert same(again, sent) and client.requests == []
 
 
 def test_texts_are_strings_that_know_their_formatting():
@@ -229,10 +238,10 @@ def test_blocks_without_a_type_stay_raw():
     ]
     message = received(*unknown)
 
-    assert message.rich_blocks == [wire(b) for b in unknown]
+    assert same(message.rich_blocks, [wire(b) for b in unknown])
 
     nested, = received(T.PageBlockDetails(title=plain("t"), blocks=[T.PageBlockUnsupported()])).rich_blocks
-    assert nested.blocks == [T.PageBlockUnsupported()]
+    assert same(nested.blocks, [T.PageBlockUnsupported()])
 
 
 def test_raw_blocks_are_unchanged():
@@ -251,6 +260,127 @@ def test_numbers_written_as_labels_are_read():
 
     assert [item.value for item in ordered.items] == [4, None, 2]
     assert ordered.items[2].style is None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Sending received rich messages again: Telegram answers with types that only it may create
+# ---------------------------------------------------------------------------------------------------------------
+
+EMPTY_CAPTION = T.PageCaption(text=T.TextEmpty(), credit=T.TextEmpty())
+DETECTED = ("TextMention", "TextHashtag", "TextBotCommand", "TextCashtag", "TextAutoUrl", "TextAutoEmail",
+            "TextAutoPhone", "TextBankCard", "TextTonAddress")
+
+
+async def send_again(client, *blocks, way):
+    """Send a received message again, whole or by its blocks, and return the blocks and users that are sent."""
+    message = received(*blocks)
+    before = [block.write() for block in message.blocks]
+    kwargs = {"rich_message": message} if way == "rich_message" else {"blocks": message.rich_blocks}
+    sent = wire(await types.RichMessage._build_input(client, **kwargs))
+
+    assert [block.write() for block in message.blocks] == before, "the received message was changed"
+    return sent.blocks, sent.users
+
+
+both_ways = pytest.mark.parametrize("way", ["rich_message", "rich_blocks"])
+
+
+@both_ways
+@pytest.mark.asyncio
+async def test_detected_texts_are_sent_as_plain_text(client, way):
+    texts = [getattr(T, name)(text=T.TextBold(text=plain(name))) for name in DETECTED]
+    blocks, _ = await send_again(client, T.PageBlockParagraph(text=concat(*texts)), T.PageBlockDetails(
+        title=texts[0], blocks=[T.PageBlockList(items=[T.PageListItemText(text=texts[1])])]), way=way)
+
+    assert same(blocks[0].text, concat(*[T.TextBold(text=plain(name)) for name in DETECTED]))
+    assert same(blocks[1].title, T.TextBold(text=plain("TextMention")))
+    assert same(blocks[1].blocks[0].items[0].text, T.TextBold(text=plain("TextHashtag")))
+
+
+@both_ways
+@pytest.mark.asyncio
+async def test_maps_and_buttons_are_sent_in_their_input_form(client, way):
+    blocks, _ = await send_again(
+        client,
+        T.PageBlockMap(geo=T.GeoPoint(lat=1.5, long=2.5, access_hash=3), zoom=5, w=6, h=7, caption=EMPTY_CAPTION),
+        T.PageBlockButtonRow(buttons=[T.PageButton(text=plain("Me"),
+                                                   type=T.InlineButtonTypeUserProfile(user_id=USER_ID))]),
+        T.PageBlockParagraph(text=T.TextButton(text=plain("Me"),
+                                               type=T.InlineButtonTypeUserProfile(user_id=USER_ID))),
+        way=way
+    )
+    profile = T.InputInlineButtonTypeUserProfile(user_id=T.InputUser(user_id=USER_ID, access_hash=7))
+
+    assert same(blocks[0], T.InputPageBlockMap(geo=T.InputGeoPoint(lat=1.5, long=2.5), zoom=5, w=6, h=7,
+                                               caption=EMPTY_CAPTION))
+    assert same(blocks[1].buttons[0].type, profile) and same(blocks[2].text.type, profile)
+
+
+@both_ways
+@pytest.mark.asyncio
+async def test_login_buttons_are_sent_in_their_input_form(client, way):
+    blocks, _ = await send_again(client, T.PageBlockButtonRow(buttons=[T.PageButton(
+        text=plain("Log in"), type=T.InlineButtonTypeUrlAuth(url="https://e.com", button_id=4, fwd_text="Open"))]),
+        way=way)
+
+    assert same(blocks[0].buttons[0].type, T.InputInlineButtonTypeUrlAuth(url="https://e.com", fwd_text="Open",
+                                                                          bot=T.InputUserSelf()))
+
+
+@both_ways
+@pytest.mark.asyncio
+async def test_mentioned_users_are_sent_along(client, way):
+    mention = T.TextMentionName(text=plain("Ana"), user_id=USER_ID)
+    blocks, users = await send_again(client, T.PageBlockParagraph(text=concat(mention, plain(" "), mention)), way=way)
+
+    assert same(blocks[0].text, concat(mention, plain(" "), mention))
+    assert same(users, [T.InputUser(user_id=USER_ID, access_hash=7)])
+
+
+@both_ways
+@pytest.mark.asyncio
+async def test_unknown_users_become_links(client, monkeypatch, way):
+    async def resolve_peer(_):
+        raise PeerIdInvalid
+
+    monkeypatch.setattr(client, "resolve_peer", resolve_peer)
+    button = T.PageButton(text=plain("b"), type=T.InlineButtonTypeUserProfile(user_id=5))
+    row = [T.PageBlockButtonRow(buttons=[button])] if way == "rich_message" else []
+    blocks, users = await send_again(client, T.PageBlockParagraph(text=T.TextMentionName(text=plain("Ana"), user_id=5)),
+                                     *row, way=way)
+
+    assert same(blocks[0].text, T.TextUrl(text=plain("Ana"), url="tg://user?id=5", webpage_id=0)) and not users
+
+    if row:
+        assert same(blocks[1].buttons[0].type, T.InlineButtonTypeUrl(url="tg://user?id=5"))
+
+
+@both_ways
+@pytest.mark.asyncio
+async def test_blocks_the_app_does_not_know_become_dividers(client, way):
+    blocks, _ = await send_again(client, T.PageBlockUnsupported(), T.PageBlockDetails(
+        title=plain("t"), blocks=[T.PageBlockUnsupported()]), way=way)
+
+    assert same(blocks[0], T.PageBlockDivider()) and same(blocks[1].blocks, [T.PageBlockDivider()])
+
+
+@pytest.mark.asyncio
+async def test_every_method_sends_received_messages_in_their_input_form(client):
+    message = received(T.PageBlockParagraph(text=T.TextHashtag(text=plain("#tag"))))
+    translated = T.messages.TranslatedRichMessage(result=[])
+    client.responses = [sent_channel_message(), sent_channel_message(), sent_ephemeral(), True, translated]
+
+    await client.send_rich_message(CHANNEL_ID, rich_message=message)
+    await client.edit_rich_message(CHANNEL_ID, 9, rich_message=message)
+    await client.send_ephemeral_message(CHANNEL_ID, USER_ID, rich_message=message)
+    await client.send_rich_message_draft(USER_ID, 1, rich_message=message)
+    await client.translate_rich_message("en", rich_message=message)
+    inline = await types.InputRichMessageContent(rich_message=message).write(client, None)
+
+    requests = client.requests
+    sent = [requests[0].rich_message, requests[1].rich_message, requests[2].rich_message,
+            requests[3].action.rich_message, requests[4].text[0], inline.rich_message]
+    assert all(same(m.blocks, [T.PageBlockParagraph(text=plain("#tag"))]) for m in sent)
 
 
 # ---------------------------------------------------------------------------------------------------------------
