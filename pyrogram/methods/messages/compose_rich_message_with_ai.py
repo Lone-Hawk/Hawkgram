@@ -90,8 +90,8 @@ class ComposeRichMessageWithAi:
 
         r = await self.invoke(
             raw.functions.messages.ComposeRichMessageWithAI(
-                text=types.RichMessage._build_input(
-                    html=html, markdown=markdown, rich_message=rich_message
+                text=await types.RichMessage._build_input(
+                    self, html=html, markdown=markdown, rich_message=rich_message
                 ) if has_input else None,
                 tone=input_tone,
                 translate_to_lang=translate_to_language_code,

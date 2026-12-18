@@ -36,4 +36,7 @@ class ButtonStyle(AutoName):
 
     SUCCESS = auto()
     "The button has green color"
+
+    LINK = auto()
+    "The button looks like a link; for buttons in rich messages only (other buttons show the default style)"
   

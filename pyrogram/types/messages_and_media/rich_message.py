@@ -16,7 +16,7 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
-from typing import List, Optional
+from typing import List, Optional, Union
 
 import pyrogram
 from pyrogram import raw, types
@@ -185,19 +185,27 @@ class RichMessage(Object):
         )
 
     @staticmethod
-    def _build_input(
+    async def _build_input(
+        client: "pyrogram.Client",
         html: Optional[str] = None,
         markdown: Optional[str] = None,
-        rich_message: Optional["RichMessage"] = None,
+        rich_message: Optional[Union["RichMessage", "types.InputRichMessage"]] = None,
         is_rtl: Optional[bool] = None,
-        disable_auto_links: Optional[bool] = None
+        disable_auto_links: Optional[bool] = None,
+        blocks: Optional[List["types.RichBlock"]] = None
     ) -> "raw.base.InputRichMessage":
-        """Build a raw input rich message from exactly one of *html*, *markdown* or *rich_message*."""
-        if sum(x is not None for x in (html, markdown, rich_message)) != 1:
-            raise ValueError("Pass exactly one of html, markdown or rich_message")
+        """Build a raw input rich message from exactly one of *html*, *markdown*, *blocks* or *rich_message*."""
+        if sum(x is not None for x in (html, markdown, rich_message, blocks)) != 1:
+            raise ValueError("Pass exactly one of html, markdown, blocks or rich_message")
+
+        if blocks is not None:
+            rich_message = types.InputRichMessage(blocks=blocks)
 
         if rich_message is not None:
-            input_rich_message = rich_message.write()
+            if isinstance(rich_message, types.InputRichMessage):
+                input_rich_message = await rich_message.write(client)
+            else:
+                input_rich_message = rich_message.write()
 
             if is_rtl is not None:
                 input_rich_message.rtl = is_rtl or None

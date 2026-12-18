@@ -83,7 +83,11 @@ class TranslateRichMessage:
         else:
             r = await self.invoke(
                 raw.functions.messages.TranslateRichMessage(
-                    text=[types.RichMessage._build_input(html=html, markdown=markdown, rich_message=rich_message)],
+                    text=[
+                        await types.RichMessage._build_input(
+                            self, html=html, markdown=markdown, rich_message=rich_message
+                        )
+                    ],
                     to_lang=to_language_code,
                     tone=tone
                 )

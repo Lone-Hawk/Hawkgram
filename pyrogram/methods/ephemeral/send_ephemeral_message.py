@@ -27,7 +27,7 @@ class SendEphemeralMessage:
         self: "pyrogram.Client",
         chat_id: Union[int, str],
         user_id: Union[int, str],
-        text: str,
+        text: str = "",
         parse_mode: Optional["enums.ParseMode"] = None,
         entities: List["types.MessageEntity"] = None,
         reply_markup: "types.InlineKeyboardMarkup" = None,
@@ -36,9 +36,10 @@ class SendEphemeralMessage:
         message_thread_id: int = None,
         callback_query_id: Union[int, str] = None,
         protect_content: bool = None,
-        invert_media: bool = None
+        invert_media: bool = None,
+        rich_message: Union["types.InputRichMessage", "types.RichMessage"] = None
     ) -> "types.EphemeralMessage":
-        """Send a text message visible only to a single user of a chat.
+        """Send a message visible only to a single user of a chat: a text, a rich message or both.
 
         Bots can send ephemeral messages to any user of a chat. Users can send ephemeral messages that only a
         bot receives, for example ephemeral bot commands or replies to ephemeral messages of the bot.
@@ -52,8 +53,9 @@ class SendEphemeralMessage:
             user_id (``int`` | ``str``):
                 Unique identifier (int) or username (str) of the user (or bot) who will receive the message.
 
-            text (``str``):
-                Text of the message to be sent.
+            text (``str``, *optional*):
+                Text of the message to be sent. With *rich_message*, the text is what apps without rich message
+                support show.
 
             parse_mode (:obj:`~pyrogram.enums.ParseMode`, *optional*):
                 By default, texts are parsed using both Markdown and HTML styles.
@@ -83,6 +85,10 @@ class SendEphemeralMessage:
             invert_media (``bool``, *optional*):
                 Pass True to show the link preview above the message text.
 
+            rich_message (:obj:`~pyrogram.types.InputRichMessage` | :obj:`~pyrogram.types.RichMessage`, *optional*):
+                A rich message (headings, collapsible sections, button rows, ...) to send.
+                Apps that can't show rich messages show *text* instead, so pass both to reach every user.
+
         Returns:
             :obj:`~pyrogram.types.EphemeralMessage`: On success, the sent message is returned.
 
@@ -90,7 +96,21 @@ class SendEphemeralMessage:
             .. code-block:: python
 
                 await app.send_ephemeral_message(chat_id, user_id, "Only you can see this")
+
+                from pyrogram.types import InputRichMessage, RichHeading, RichParagraph
+
+                # A rich welcome, with a plain text for apps that can't show rich messages
+                await app.send_ephemeral_message(
+                    chat_id, user_id, "Welcome to the group!",
+                    rich_message=InputRichMessage(blocks=[
+                        RichHeading("Welcome!"),
+                        RichParagraph("Type a **movie name** to search.")
+                    ])
+                )
         """
+        if not text and rich_message is None:
+            raise ValueError("Pass text, rich_message or both")
+
         message, entities = (await utils.parse_text_entities(self, text, parse_mode, entities)).values()
 
         if reply_to_ephemeral_message_id is not None:
@@ -114,6 +134,10 @@ class SendEphemeralMessage:
                 query_id=int(callback_query_id) if callback_query_id is not None else None,
                 noforwards=protect_content or None,
                 invert_media=invert_media or None,
+                rich_message=(
+                    await types.RichMessage._build_input(self, rich_message=rich_message)
+                    if rich_message is not None else None
+                ),
                 random_id=self.rnd_id()
             )
         )

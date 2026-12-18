@@ -47,6 +47,19 @@ Messages & Media
 
     {messages_media}
 
+Rich messages
+-------------
+
+.. autosummary::
+    :nosignatures:
+
+    {rich_messages}
+
+.. toctree::
+    :hidden:
+
+    {rich_messages}
+
 Stories
 -------
 

@@ -31,9 +31,10 @@ class EditEphemeralMessage:
         text: Optional[str] = None,
         parse_mode: Optional["enums.ParseMode"] = None,
         entities: List["types.MessageEntity"] = None,
-        reply_markup: "types.InlineKeyboardMarkup" = None
+        reply_markup: "types.InlineKeyboardMarkup" = None,
+        rich_message: Union["types.InputRichMessage", "types.RichMessage"] = None
     ) -> Union["types.EphemeralMessage", bool]:
-        """Edit the text or the reply markup of an ephemeral message sent by the bot.
+        """Edit the text, the rich message or the reply markup of an ephemeral message sent by the bot.
 
         .. include:: /_includes/usable-by/bots.rst
 
@@ -60,6 +61,10 @@ class EditEphemeralMessage:
             reply_markup (:obj:`~pyrogram.types.InlineKeyboardMarkup`, *optional*):
                 The new inline keyboard.
 
+            rich_message (:obj:`~pyrogram.types.InputRichMessage` | :obj:`~pyrogram.types.RichMessage`, *optional*):
+                The new rich message (headings, collapsible sections, button rows, ...) to show instead.
+                Apps that can't show rich messages show *text* instead, so pass both to reach every user.
+
         Returns:
             :obj:`~pyrogram.types.EphemeralMessage` | ``bool``: On success, the edited message is returned,
             or True if Telegram didn't return it.
@@ -81,7 +86,11 @@ class EditEphemeralMessage:
                 id=message_id,
                 message=message,
                 entities=entities,
-                reply_markup=await reply_markup.write(self) if reply_markup else None
+                reply_markup=await reply_markup.write(self) if reply_markup else None,
+                rich_message=(
+                    await types.RichMessage._build_input(self, rich_message=rich_message)
+                    if rich_message is not None else None
+                )
             )
         )
 

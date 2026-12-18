@@ -26,6 +26,7 @@ from .input_media import *
 from .input_message_content import *
 from .list import List
 from .messages_and_media import *
+from .rich_messages import *
 from .object import Object
 from .update import *
 from .user_and_chats import *
@@ -44,6 +45,7 @@ __all__.extend(inline_mode.__all__)
 __all__.extend(input_media.__all__)
 __all__.extend(input_message_content.__all__)
 __all__.extend(messages_and_media.__all__)
+__all__.extend(rich_messages.__all__)
 __all__.extend(user_and_chats.__all__)
 __all__.extend(payments.__all__)
 __all__.extend(pyromod.__all__)

@@ -40,6 +40,7 @@ to apply only a valid value among the expected ones.
     StoryPrivacy
     WidgetQuerySource
     WidgetQueryType
+    RichBlockAlignment
     ButtonStyle
     ChatJoinQueryResult
     GiftForResaleOrder
@@ -79,3 +80,4 @@ to apply only a valid value among the expected ones.
     ChatJoinQueryResult
     GiftForResaleOrder
     MessageOriginType
+    RichBlockAlignment

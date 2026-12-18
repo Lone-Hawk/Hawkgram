@@ -693,6 +693,22 @@ def pyrogram_api():
             AiComposeToneExample
             ComposedText
         """,
+        rich_messages="""
+        Rich messages
+            InputRichMessage
+            RichBlock
+            RichHeading
+            RichParagraph
+            RichFooter
+            RichDivider
+            RichQuote
+            RichDetails
+            RichList
+            RichCode
+            RichMath
+            RichButtonRow
+            RichButton
+        """,
         stories="""
         Stories
             Story

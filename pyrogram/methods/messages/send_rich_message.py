@@ -17,7 +17,7 @@
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
 from datetime import datetime
-from typing import Optional, Union
+from typing import List, Optional, Union
 
 import pyrogram
 from pyrogram import raw, types, utils
@@ -29,7 +29,8 @@ class SendRichMessage:
         chat_id: Union[int, str],
         html: Optional[str] = None,
         markdown: Optional[str] = None,
-        rich_message: Optional["types.RichMessage"] = None,
+        rich_message: Optional[Union["types.RichMessage", "types.InputRichMessage"]] = None,
+        blocks: Optional[List["types.RichBlock"]] = None,
         is_rtl: Optional[bool] = None,
         disable_auto_links: Optional[bool] = None,
         disable_notification: Optional[bool] = None,
@@ -46,7 +47,7 @@ class SendRichMessage:
     ) -> "types.Message":
         """Send a rich message with headings, lists, tables, quotes, formulas and other rich formatting.
 
-        Pass exactly one of *html*, *markdown* or *rich_message*.
+        Pass exactly one of *html*, *markdown*, *blocks* or *rich_message*.
 
         .. include:: /_includes/usable-by/users-bots.rst
 
@@ -63,6 +64,12 @@ class SendRichMessage:
             rich_message (:obj:`~pyrogram.types.RichMessage`, *optional*):
                 An existing rich message, for example one returned by :meth:`~pyrogram.Client.translate_rich_message`
                 or :meth:`~pyrogram.Client.compose_rich_message_with_ai`.
+                A :obj:`~pyrogram.types.InputRichMessage` is accepted too.
+
+            blocks (List of :obj:`~pyrogram.types.RichBlock`, *optional*):
+                Blocks of the message, such as :obj:`~pyrogram.types.RichHeading`, :obj:`~pyrogram.types.RichDetails`
+                or :obj:`~pyrogram.types.RichButtonRow`. Their texts are formatted with the client's parse mode; use
+                :obj:`~pyrogram.types.InputRichMessage` as *rich_message* to choose another.
 
             is_rtl (``bool``, *optional*):
                 Pass True to show the message from right to left.
@@ -96,6 +103,16 @@ class SendRichMessage:
 
                 await app.send_rich_message("me", html="<h1>Release notes</h1><ul><li>Faster</li><li>Smaller</li></ul>")
                 await app.send_rich_message("me", markdown="# Release notes\n\n- Faster\n- Smaller")
+
+                from pyrogram.types import RichHeading, RichParagraph, RichDetails, RichButtonRow, RichButton
+                from pyrogram.enums import ButtonStyle
+
+                await app.send_rich_message("me", blocks=[
+                    RichHeading("Release notes"),
+                    RichParagraph("Version **1.5** is out."),
+                    RichDetails("What changed", [RichParagraph("Faster and smaller.")]),
+                    RichButtonRow([RichButton("Download", url="https://example.com", style=ButtonStyle.PRIMARY)])
+                ])
         """
         reply_to = await utils.get_reply_to(
             client=self,
@@ -108,10 +125,12 @@ class SendRichMessage:
             raw.functions.messages.SendMessage(
                 peer=await self.resolve_peer(chat_id),
                 message="",
-                rich_message=types.RichMessage._build_input(
+                rich_message=await types.RichMessage._build_input(
+                    self,
                     html=html,
                     markdown=markdown,
                     rich_message=rich_message,
+                    blocks=blocks,
                     is_rtl=is_rtl,
                     disable_auto_links=disable_auto_links
                 ),

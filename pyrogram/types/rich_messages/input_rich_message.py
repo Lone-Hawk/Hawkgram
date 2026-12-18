@@ -1,0 +1,87 @@
+#  Hawkgram - Telegram MTProto API Client Library for Python
+#  Copyright (C) 2017-present Dan <https://github.com/delivrance>
+#  Copyright (C) 2022-present Mayuri-Chan <https://github.com/Mayuri-Chan>
+#  Copyright (C) 2026-present Lone Hawk <https://github.com/Lone-Hawk>
+#
+#  This file is part of Hawkgram.
+#
+#  Hawkgram is free software: you can redistribute it and/or modify
+#  it under the terms of the GNU Lesser General Public License as published
+#  by the Free Software Foundation, either version 3 of the License, or
+#  (at your option) any later version.
+#
+#  Hawkgram is distributed in the hope that it will be useful,
+#  but WITHOUT ANY WARRANTY; without even the implied warranty of
+#  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+#  GNU Lesser General Public License for more details.
+#
+#  You should have received a copy of the GNU Lesser General Public License
+#  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
+
+from typing import List, Optional, Union
+
+import pyrogram
+from pyrogram import enums, raw
+
+from ..object import Object
+from .rich_block import write_blocks
+
+
+class InputRichMessage(Object):
+    """A rich message to send, made of blocks or written in HTML or Markdown.
+
+    Pass exactly one of *blocks*, *html* or *markdown*.
+
+    Parameters:
+        blocks (List of :obj:`~pyrogram.types.RichBlock`, *optional*):
+            Blocks of the message: headings, paragraphs, collapsible sections, quotes, lists, button rows and more.
+            Raw :obj:`~pyrogram.raw.base.PageBlock` objects are accepted too, for blocks with no type of their own.
+
+        html (``str``, *optional*):
+            The message in Telegram's rich message HTML.
+
+        markdown (``str``, *optional*):
+            The message in Telegram's rich message Markdown.
+
+        parse_mode (:obj:`~pyrogram.enums.ParseMode`, *optional*):
+            How the texts of *blocks* are formatted. By default they are parsed like message texts, using both
+            Markdown and HTML styles.
+
+        is_rtl (``bool``, *optional*):
+            Pass True to show the message from right to left.
+
+        disable_auto_links (``bool``, *optional*):
+            Pass True to disable automatic detection of links, email addresses and similar entities.
+    """
+
+    def __init__(
+        self,
+        blocks: List[Union["pyrogram.types.RichBlock", "raw.base.PageBlock"]] = None,
+        html: str = None,
+        markdown: str = None,
+        parse_mode: Optional["enums.ParseMode"] = None,
+        is_rtl: bool = None,
+        disable_auto_links: bool = None
+    ):
+        super().__init__()
+
+        if sum(x is not None for x in (blocks, html, markdown)) != 1:
+            raise ValueError("Pass exactly one of blocks, html or markdown")
+
+        self.blocks = blocks
+        self.html = html
+        self.markdown = markdown
+        self.parse_mode = parse_mode
+        self.is_rtl = is_rtl
+        self.disable_auto_links = disable_auto_links
+
+    async def write(self, client: "pyrogram.Client") -> "raw.base.InputRichMessage":
+        options = dict(rtl=self.is_rtl or None, noautolink=self.disable_auto_links or None)
+
+        if self.html is not None:
+            return raw.types.InputRichMessageHTML(html=self.html, **options)
+
+        if self.markdown is not None:
+            return raw.types.InputRichMessageMarkdown(markdown=self.markdown, **options)
+
+        return raw.types.InputRichMessage(blocks=await write_blocks(client, self.blocks, self.parse_mode), **options)

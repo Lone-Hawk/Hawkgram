@@ -147,18 +147,19 @@ def test_rich_message_text_and_write():
     assert written.photos[0].id == 10 and written.photos[0].file_reference == b"ref"
 
 
-def test_rich_message_build_input():
-    html = types.RichMessage._build_input(html="<b>x</b>", is_rtl=True, disable_auto_links=True)
+@pytest.mark.asyncio
+async def test_rich_message_build_input(client):
+    html = await types.RichMessage._build_input(client, html="<b>x</b>", is_rtl=True, disable_auto_links=True)
     assert isinstance(html, T.InputRichMessageHTML) and html.rtl and html.noautolink
 
-    markdown = types.RichMessage._build_input(markdown="# x")
+    markdown = await types.RichMessage._build_input(client, markdown="# x")
     assert isinstance(markdown, T.InputRichMessageMarkdown) and markdown.rtl is None
 
     with pytest.raises(ValueError):
-        types.RichMessage._build_input(html="a", markdown="b")
+        await types.RichMessage._build_input(client, html="a", markdown="b")
 
     with pytest.raises(ValueError):
-        types.RichMessage._build_input()
+        await types.RichMessage._build_input(client)
 
 
 def test_ai_compose_tone_parse_and_input():

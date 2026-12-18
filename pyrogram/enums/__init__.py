@@ -43,6 +43,7 @@ from .poll_type import PollType
 from .profile_color import ProfileColor
 from .reaction_type import ReactionType
 from .reply_color import ReplyColor
+from .rich_block_alignment import RichBlockAlignment
 from .sent_code_type import SentCodeType
 from .stories_privacy_rules import StoriesPrivacyRules
 from .story_privacy import StoryPrivacy
@@ -76,6 +77,7 @@ __all__ = [
     'ProfileColor',
     'ReactionType',
     'ReplyColor',
+    'RichBlockAlignment',
     'SentCodeType',
     "StoriesPrivacyRules",
     "StoryPrivacy",

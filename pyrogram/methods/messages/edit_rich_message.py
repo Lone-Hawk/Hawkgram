@@ -16,7 +16,7 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
-from typing import Optional, Union
+from typing import List, Optional, Union
 
 import pyrogram
 from pyrogram import raw, types, utils
@@ -29,14 +29,15 @@ class EditRichMessage:
         message_id: int,
         html: Optional[str] = None,
         markdown: Optional[str] = None,
-        rich_message: Optional["types.RichMessage"] = None,
+        rich_message: Optional[Union["types.RichMessage", "types.InputRichMessage"]] = None,
+        blocks: Optional[List["types.RichBlock"]] = None,
         is_rtl: Optional[bool] = None,
         disable_auto_links: Optional[bool] = None,
         reply_markup: "types.InlineKeyboardMarkup" = None
     ) -> "types.Message":
         """Edit a rich message.
 
-        Pass exactly one of *html*, *markdown* or *rich_message*.
+        Pass exactly one of *html*, *markdown*, *blocks* or *rich_message*.
 
         .. include:: /_includes/usable-by/users-bots.rst
 
@@ -55,6 +56,12 @@ class EditRichMessage:
 
             rich_message (:obj:`~pyrogram.types.RichMessage`, *optional*):
                 The new rich message.
+                A :obj:`~pyrogram.types.InputRichMessage` is accepted too.
+
+            blocks (List of :obj:`~pyrogram.types.RichBlock`, *optional*):
+                Blocks of the message, such as :obj:`~pyrogram.types.RichHeading`, :obj:`~pyrogram.types.RichDetails`
+                or :obj:`~pyrogram.types.RichButtonRow`. Their texts are formatted with the client's parse mode; use
+                :obj:`~pyrogram.types.InputRichMessage` as *rich_message* to choose another.
 
             is_rtl (``bool``, *optional*):
                 Pass True to show the message from right to left.
@@ -77,10 +84,12 @@ class EditRichMessage:
             raw.functions.messages.EditMessage(
                 peer=await self.resolve_peer(chat_id),
                 id=message_id,
-                rich_message=types.RichMessage._build_input(
+                rich_message=await types.RichMessage._build_input(
+                    self,
                     html=html,
                     markdown=markdown,
                     rich_message=rich_message,
+                    blocks=blocks,
                     is_rtl=is_rtl,
                     disable_auto_links=disable_auto_links
                 ),
