@@ -706,6 +706,8 @@ def pyrogram_api():
             RichList
             RichCode
             RichMath
+            RichPhoto
+            RichVideo
             RichButtonRow
             RichButton
         """,

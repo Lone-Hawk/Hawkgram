@@ -18,7 +18,7 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
-from typing import Optional
+from typing import List, Optional, Union
 
 import pyrogram
 from pyrogram import enums, raw
@@ -46,6 +46,7 @@ class RichCode(RichBlock):
     async def write(
         self,
         client: "pyrogram.Client",
-        parse_mode: Optional["enums.ParseMode"] = None
+        parse_mode: Optional["enums.ParseMode"] = None,
+        files: List[Union["raw.base.InputPhoto", "raw.base.InputDocument"]] = None
     ) -> "raw.base.PageBlock":
         return raw.types.PageBlockPreformatted(text=raw.types.TextPlain(text=self.text), language=self.language or "")

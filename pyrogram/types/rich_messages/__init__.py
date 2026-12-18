@@ -30,7 +30,9 @@ from .rich_heading import RichHeading
 from .rich_list import RichList
 from .rich_math import RichMath
 from .rich_paragraph import RichParagraph
+from .rich_photo import RichPhoto
 from .rich_quote import RichQuote
+from .rich_video import RichVideo
 
 __all__ = [
     "InputRichMessage",
@@ -45,5 +47,7 @@ __all__ = [
     "RichList",
     "RichMath",
     "RichParagraph",
+    "RichPhoto",
     "RichQuote",
+    "RichVideo",
 ]

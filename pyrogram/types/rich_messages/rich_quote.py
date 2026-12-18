@@ -66,13 +66,14 @@ class RichQuote(RichBlock):
     async def write(
         self,
         client: "pyrogram.Client",
-        parse_mode: Optional["enums.ParseMode"] = None
+        parse_mode: Optional["enums.ParseMode"] = None,
+        files: List[Union["raw.base.InputPhoto", "raw.base.InputDocument"]] = None
     ) -> "raw.base.PageBlock":
         credit = await parse_rich_text(client, self.credit, parse_mode)
 
         if self.blocks is not None:
             return raw.types.PageBlockBlockquoteBlocks(
-                blocks=await write_blocks(client, self.blocks, parse_mode),
+                blocks=await write_blocks(client, self.blocks, parse_mode, files),
                 caption=credit,
                 collapsed=self.is_collapsed or None
             )

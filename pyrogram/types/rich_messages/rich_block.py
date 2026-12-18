@@ -33,7 +33,8 @@ class RichBlock(Object):
     Use one of its subclasses: :obj:`~pyrogram.types.RichHeading`, :obj:`~pyrogram.types.RichParagraph`,
     :obj:`~pyrogram.types.RichFooter`, :obj:`~pyrogram.types.RichDivider`, :obj:`~pyrogram.types.RichQuote`,
     :obj:`~pyrogram.types.RichDetails`, :obj:`~pyrogram.types.RichList`, :obj:`~pyrogram.types.RichCode`,
-    :obj:`~pyrogram.types.RichMath` or :obj:`~pyrogram.types.RichButtonRow`.
+    :obj:`~pyrogram.types.RichMath`, :obj:`~pyrogram.types.RichPhoto`, :obj:`~pyrogram.types.RichVideo` or
+    :obj:`~pyrogram.types.RichButtonRow`.
 
     Texts of blocks are formatted like message texts: Markdown and HTML by default, or the *parse_mode* of the
     :obj:`~pyrogram.types.InputRichMessage`. A raw :obj:`~pyrogram.raw.base.RichText` can be passed instead.
@@ -45,7 +46,8 @@ class RichBlock(Object):
     async def write(
         self,
         client: "pyrogram.Client",
-        parse_mode: Optional["enums.ParseMode"] = None
+        parse_mode: Optional["enums.ParseMode"] = None,
+        files: List[Union["raw.base.InputPhoto", "raw.base.InputDocument"]] = None
     ) -> "raw.base.PageBlock":
         raise NotImplementedError
 
@@ -53,17 +55,44 @@ class RichBlock(Object):
 async def write_blocks(
     client: "pyrogram.Client",
     blocks: List[Union["RichBlock", "raw.base.PageBlock"]],
-    parse_mode: Optional["enums.ParseMode"] = None
+    parse_mode: Optional["enums.ParseMode"] = None,
+    files: List[Union["raw.base.InputPhoto", "raw.base.InputDocument"]] = None
 ) -> List["raw.base.PageBlock"]:
-    """Write a list of blocks; raw page blocks are kept as they are."""
+    """Write a list of blocks; raw page blocks are kept as they are.
+
+    A page block only holds the ID of its photo or video. The files themselves are added to *files*, however deep
+    their block is, and must be sent along with the blocks.
+    """
     written = []
 
     for block in blocks or []:
         if isinstance(block, TLObject):
             written.append(block)
         elif isinstance(block, RichBlock):
-            written.append(await block.write(client, parse_mode))
+            written.append(await block.write(client, parse_mode, files))
         else:
             raise TypeError(f"Expected a RichBlock or a raw page block, got {type(block).__name__}")
 
     return written
+
+
+async def upload_media(client: "pyrogram.Client", media: "raw.base.InputMedia") -> "raw.base.MessageMedia":
+    """Put the media of a block on the Telegram servers, without sending it to a chat."""
+    # Telegram expects an empty peer from bots and the own account from users
+    is_bot = getattr(client.me, "is_bot", False)
+
+    return await client.invoke(
+        raw.functions.messages.UploadMedia(
+            peer=raw.types.InputPeerEmpty() if is_bot else raw.types.InputPeerSelf(),
+            media=media
+        )
+    )
+
+
+def attach_file(
+    files: Optional[List[Union["raw.base.InputPhoto", "raw.base.InputDocument"]]],
+    file: Union["raw.base.InputPhoto", "raw.base.InputDocument"]
+):
+    """Add the file of a block to the files of the message, once even if several blocks show it."""
+    if files is not None and all((type(file), file.id) != (type(other), other.id) for other in files):
+        files.append(file)

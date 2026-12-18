@@ -56,7 +56,8 @@ class RichList(RichBlock):
     async def write(
         self,
         client: "pyrogram.Client",
-        parse_mode: Optional["enums.ParseMode"] = None
+        parse_mode: Optional["enums.ParseMode"] = None,
+        files: List[Union["raw.base.InputPhoto", "raw.base.InputDocument"]] = None
     ) -> "raw.base.PageBlock":
         items = []
 
@@ -64,7 +65,7 @@ class RichList(RichBlock):
             is_blocks = isinstance(item, (list, tuple))
 
             if is_blocks:
-                content = {"blocks": await write_blocks(client, list(item), parse_mode)}
+                content = {"blocks": await write_blocks(client, list(item), parse_mode, files)}
             else:
                 content = {"text": await parse_rich_text(client, item, parse_mode)}
 

@@ -5,6 +5,10 @@ What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrof
 
 ## Unreleased
 
+- **Rich messages can have photos and videos.** The new `RichPhoto` and `RichVideo` blocks show a photo or video from a
+  local file, a URL, a file_id or a file object, with an optional caption, credit and spoiler. They work inside other
+  blocks, such as `RichDetails`, and everywhere blocks are accepted. Before, photos and videos only worked from a URL
+  in HTML or Markdown, or with raw Telegram objects.
 - **MongoDB sessions ask the database far less.** Every answer and update from Telegram lists the users and chats in
   it, and all of them were written to the database each time, even when nothing about them had changed. Only new and
   changed ones are written now, plus an unchanged one once an hour so its username stays valid. The session's own

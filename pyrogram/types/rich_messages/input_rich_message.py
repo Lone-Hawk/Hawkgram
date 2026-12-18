@@ -34,7 +34,8 @@ class InputRichMessage(Object):
 
     Parameters:
         blocks (List of :obj:`~pyrogram.types.RichBlock`, *optional*):
-            Blocks of the message: headings, paragraphs, collapsible sections, quotes, lists, button rows and more.
+            Blocks of the message: headings, paragraphs, photos, videos, collapsible sections, quotes, lists, button
+            rows and more.
             Raw :obj:`~pyrogram.raw.base.PageBlock` objects are accepted too, for blocks with no type of their own.
 
         html (``str``, *optional*):
@@ -84,4 +85,12 @@ class InputRichMessage(Object):
         if self.markdown is not None:
             return raw.types.InputRichMessageMarkdown(markdown=self.markdown, **options)
 
-        return raw.types.InputRichMessage(blocks=await write_blocks(client, self.blocks, self.parse_mode), **options)
+        files = []
+        blocks = await write_blocks(client, self.blocks, self.parse_mode, files)
+
+        return raw.types.InputRichMessage(
+            blocks=blocks,
+            photos=[f for f in files if isinstance(f, raw.types.InputPhoto)] or None,
+            documents=[f for f in files if isinstance(f, raw.types.InputDocument)] or None,
+            **options
+        )

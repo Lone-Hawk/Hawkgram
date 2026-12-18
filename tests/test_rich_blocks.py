@@ -20,9 +20,12 @@
 
 """Offline tests for building rich messages from high-level blocks, and rich ephemeral messages."""
 
+from io import BytesIO
+
 import pytest
 
 from pyrogram import enums, raw, types
+from pyrogram.file_id import FileId, FileType, ThumbnailSource
 from pyrogram.parser.rich_text import entities_to_rich_text, parse_rich_text
 
 from .test_layer_229 import (
@@ -228,6 +231,265 @@ async def test_buttons(client):
     for kwargs in ({}, {"url": "https://e.com", "copy_text": "x"}):
         with pytest.raises(ValueError):
             types.RichButton("x", **kwargs)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Photos
+# ---------------------------------------------------------------------------------------------------------------
+
+def photo_file_id(media_id=10):
+    return FileId(file_type=FileType.PHOTO, dc_id=2, media_id=media_id, access_hash=11, file_reference=b"ref",
+                  thumbnail_source=ThumbnailSource.THUMBNAIL, thumbnail_file_type=FileType.PHOTO,
+                  thumbnail_size="x", volume_id=0, local_id=0).encode()
+
+
+def input_photo(media_id=10):
+    return T.InputPhoto(id=media_id, access_hash=11, file_reference=b"ref")
+
+
+def uploaded_photo(media_id=10):
+    """Telegram's answer to messages.UploadMedia for a photo."""
+    return T.MessageMediaPhoto(photo=T.Photo(id=media_id, access_hash=11, file_reference=b"ref", date=1, dc_id=2,
+                                             sizes=[T.PhotoSize(type="x", w=10, h=10, size=100)]))
+
+
+@pytest.fixture
+def saved_files(client, monkeypatch):
+    """Record the files given to save_file instead of uploading them."""
+    saved = []
+
+    async def save_file(path, *args, **kwargs):
+        if path is None:
+            return None
+
+        saved.append(path)
+        return T.InputFile(id=1, parts=1, name="photo.jpg", md5_checksum="")
+
+    monkeypatch.setattr(client, "save_file", save_file)
+    return saved
+
+
+async def write_message(client, *blocks, **kwargs):
+    return wire(await types.InputRichMessage(blocks=list(blocks), **kwargs).write(client))
+
+
+@pytest.mark.asyncio
+async def test_photo_from_file_id_needs_no_upload(client):
+    message = await write_message(client, types.RichPhoto(photo_file_id()))
+
+    assert message.photos == [input_photo()] and client.requests == []
+    block, = message.blocks
+    assert isinstance(block, T.PageBlockPhoto) and block.photo_id == 10 and not block.spoiler
+    assert block.caption == T.PageCaption(text=T.TextEmpty(), credit=T.TextEmpty())
+
+
+@pytest.mark.asyncio
+async def test_photo_caption_credit_and_spoiler(client):
+    message = await write_message(
+        client, types.RichPhoto(photo_file_id(), caption="<b>x</b> **y**", credit="<i>me</i>", has_spoiler=True),
+        parse_mode=enums.ParseMode.HTML
+    )
+
+    block, = message.blocks
+    assert block.spoiler is True
+    assert block.caption == T.PageCaption(text=concat(T.TextBold(text=plain("x")), plain(" **y**")),
+                                          credit=T.TextItalic(text=plain("me")))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_bot, peer", [(True, T.InputPeerEmpty()), (False, T.InputPeerSelf())])
+async def test_photo_from_local_file_is_uploaded(client, saved_files, tmp_path, is_bot, peer):
+    path = tmp_path / "photo.jpg"
+    path.write_bytes(b"jpeg")
+    client.me = types.User(id=BOT_ID, is_bot=is_bot)
+    client.responses = [uploaded_photo(20)]
+
+    message = await write_message(client, types.RichPhoto(str(path)))
+
+    request, = client.requests
+    assert isinstance(request, raw.functions.messages.UploadMedia)
+    assert request.peer == peer and isinstance(request.media, T.InputMediaUploadedPhoto)
+    assert saved_files == [str(path)]
+    assert message.photos == [input_photo(20)] and message.blocks[0].photo_id == 20
+
+
+@pytest.mark.asyncio
+async def test_photo_from_file_object_is_uploaded(client, saved_files):
+    file = BytesIO(b"jpeg")
+    file.name = "photo.jpg"
+    client.responses = [uploaded_photo()]
+
+    message = await write_message(client, types.RichPhoto(file))
+
+    assert saved_files == [file] and isinstance(client.requests[0].media, T.InputMediaUploadedPhoto)
+    assert message.photos == [input_photo()]
+
+
+@pytest.mark.asyncio
+async def test_photo_from_url_is_fetched_by_telegram(client, saved_files):
+    client.responses = [uploaded_photo()]
+
+    message = await write_message(client, types.RichPhoto("https://example.com/a.jpg"))
+
+    assert client.requests[0].media == T.InputMediaPhotoExternal(url="https://example.com/a.jpg")
+    assert saved_files == [] and message.photos == [input_photo()]
+
+
+@pytest.mark.asyncio
+async def test_photo_rejects_other_file_ids_and_bad_strings(client):
+    video = FileId(file_type=FileType.VIDEO, dc_id=2, media_id=1, access_hash=1, file_reference=b"ref").encode()
+
+    for value in (video, "missing.jpg"):
+        with pytest.raises(ValueError):
+            await write_message(client, types.RichPhoto(value))
+
+
+@pytest.mark.asyncio
+async def test_photos_inside_other_blocks_are_attached(client):
+    message = await write_message(
+        client,
+        types.RichDetails("More", [types.RichPhoto(photo_file_id(1))]),
+        types.RichQuote(blocks=[types.RichPhoto(photo_file_id(2))]),
+        types.RichList(["text", [types.RichDetails("Deep", [types.RichPhoto(photo_file_id(3))])]]),
+        types.RichPhoto(photo_file_id(4)),
+    )
+
+    assert message.photos == [input_photo(i) for i in (1, 2, 3, 4)]
+
+
+@pytest.mark.asyncio
+async def test_photo_used_twice_is_attached_once(client):
+    message = await write_message(client, types.RichPhoto(photo_file_id()), types.RichPhoto(photo_file_id()))
+
+    assert [block.photo_id for block in message.blocks] == [10, 10] and message.photos == [input_photo()]
+
+
+@pytest.mark.asyncio
+async def test_photo_in_every_way_to_send_blocks(client):
+    blocks = [types.RichPhoto(photo_file_id())]
+    rich = types.InputRichMessage(blocks=blocks)
+    client.responses = [sent_channel_message(), sent_channel_message(), sent_ephemeral()]
+
+    await client.send_rich_message(CHANNEL_ID, blocks=blocks)
+    await client.edit_rich_message(CHANNEL_ID, 9, blocks=blocks)
+    await client.send_ephemeral_message(CHANNEL_ID, USER_ID, rich_message=rich)
+    inline = await types.InputRichMessageContent(blocks=blocks).write(client, None)
+
+    for request in (*client.requests, inline):
+        assert request.rich_message.photos == [input_photo()]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Videos
+# ---------------------------------------------------------------------------------------------------------------
+
+def video_file_id(media_id=30):
+    return FileId(file_type=FileType.VIDEO, dc_id=2, media_id=media_id, access_hash=11,
+                  file_reference=b"ref").encode()
+
+
+def input_document(media_id=30):
+    return T.InputDocument(id=media_id, access_hash=11, file_reference=b"ref")
+
+
+def uploaded_video(media_id=30):
+    """Telegram's answer to messages.UploadMedia for a video."""
+    return T.MessageMediaDocument(document=T.Document(id=media_id, access_hash=11, file_reference=b"ref", date=1,
+                                                      mime_type="video/mp4", size=4, dc_id=2, attributes=[]))
+
+
+@pytest.mark.asyncio
+async def test_video_from_file_id_needs_no_upload(client):
+    message = await write_message(client, types.RichVideo(video_file_id()))
+
+    assert message.documents == [input_document()] and not message.photos and client.requests == []
+    block, = message.blocks
+    assert isinstance(block, T.PageBlockVideo) and block.video_id == 30 and not block.spoiler
+    assert block.caption == T.PageCaption(text=T.TextEmpty(), credit=T.TextEmpty())
+
+
+@pytest.mark.asyncio
+async def test_video_caption_credit_and_spoiler(client):
+    message = await write_message(
+        client, types.RichVideo(video_file_id(), caption="<b>x</b> **y**", credit="<i>me</i>", has_spoiler=True),
+        parse_mode=enums.ParseMode.HTML
+    )
+
+    block, = message.blocks
+    assert block.spoiler is True
+    assert block.caption == T.PageCaption(text=concat(T.TextBold(text=plain("x")), plain(" **y**")),
+                                          credit=T.TextItalic(text=plain("me")))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_bot, peer", [(True, T.InputPeerEmpty()), (False, T.InputPeerSelf())])
+async def test_video_from_local_file_is_uploaded(client, saved_files, tmp_path, is_bot, peer):
+    path = tmp_path / "clip.webm"
+    path.write_bytes(b"webm")
+    client.me = types.User(id=BOT_ID, is_bot=is_bot)
+    client.responses = [uploaded_video(31)]
+
+    message = await write_message(client, types.RichVideo(str(path), duration=5, width=640, height=360,
+                                                          thumb="thumb.jpg"))
+
+    request, = client.requests
+    assert isinstance(request, raw.functions.messages.UploadMedia) and request.peer == peer
+    assert sorted(saved_files) == sorted([str(path), "thumb.jpg"])
+
+    media = request.media
+    assert isinstance(media, T.InputMediaUploadedDocument)
+    assert media.mime_type == "video/webm" and media.thumb is not None
+    assert media.attributes == [
+        T.DocumentAttributeVideo(supports_streaming=True, duration=5, w=640, h=360),
+        T.DocumentAttributeFilename(file_name="clip.webm"),
+    ]
+    assert message.documents == [input_document(31)] and message.blocks[0].video_id == 31
+
+
+@pytest.mark.asyncio
+async def test_video_from_file_object_is_uploaded_without_its_local_path(client, saved_files):
+    file = BytesIO(b"mp4")
+    file.name = "/home/me/clip.mp4"
+    client.responses = [uploaded_video()]
+
+    message = await write_message(client, types.RichVideo(file))
+
+    media = client.requests[0].media
+    assert saved_files == [file] and media.thumb is None and media.mime_type == "video/mp4"
+    assert media.attributes[1] == T.DocumentAttributeFilename(file_name="clip.mp4")
+    assert message.documents == [input_document()]
+
+
+@pytest.mark.asyncio
+async def test_video_from_url_is_fetched_by_telegram(client, saved_files):
+    client.responses = [uploaded_video()]
+
+    message = await write_message(client, types.RichVideo("https://example.com/a.mp4"))
+
+    assert client.requests[0].media == T.InputMediaDocumentExternal(url="https://example.com/a.mp4")
+    assert saved_files == [] and message.documents == [input_document()]
+
+
+@pytest.mark.asyncio
+async def test_video_rejects_other_file_ids_and_bad_strings(client):
+    for value in (photo_file_id(), "missing.mp4"):
+        with pytest.raises(ValueError):
+            await write_message(client, types.RichVideo(value))
+
+
+@pytest.mark.asyncio
+async def test_photos_and_videos_are_attached_separately(client):
+    # The photo and the first video share an ID: they are still two different files
+    message = await write_message(
+        client,
+        types.RichPhoto(photo_file_id(1)),
+        types.RichDetails("More", [types.RichVideo(video_file_id(1)), types.RichPhoto(photo_file_id(2))]),
+        types.RichQuote(blocks=[types.RichList([[types.RichVideo(video_file_id(3))]])]),
+        types.RichVideo(video_file_id(1)),
+    )
+
+    assert message.photos == [input_photo(1), input_photo(2)]
+    assert message.documents == [input_document(1), input_document(3)]
 
 
 # ---------------------------------------------------------------------------------------------------------------

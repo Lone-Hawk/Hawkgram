@@ -56,10 +56,11 @@ class RichDetails(RichBlock):
     async def write(
         self,
         client: "pyrogram.Client",
-        parse_mode: Optional["enums.ParseMode"] = None
+        parse_mode: Optional["enums.ParseMode"] = None,
+        files: List[Union["raw.base.InputPhoto", "raw.base.InputDocument"]] = None
     ) -> "raw.base.PageBlock":
         return raw.types.PageBlockDetails(
             title=await parse_rich_text(client, self.title, parse_mode),
-            blocks=await write_blocks(client, self.blocks, parse_mode),
+            blocks=await write_blocks(client, self.blocks, parse_mode, files),
             open=self.is_open or None
         )

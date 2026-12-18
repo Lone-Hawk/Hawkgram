@@ -87,7 +87,8 @@ Features from earlier layers have high-level methods too:
 - **Communities**: groups of supergroups, channels and bots (`create_community`, `get_joined_communities`, ...).
 - **Ephemeral messages**: messages only one user of a chat sees (`send_ephemeral_message`, `on_ephemeral_message`).
 - **Rich messages**: headings, lists, tables and formulas from HTML or Markdown, or built from blocks with
-  collapsible sections and buttons (`send_rich_message`, `RichDetails`, `RichButtonRow`), also as ephemeral messages.
+  photos, videos, collapsible sections and buttons (`send_rich_message`, `RichPhoto`, `RichVideo`, `RichDetails`,
+  `RichButtonRow`), also as ephemeral messages.
 - **AI compose**: rewrite, proofread, translate or emojify text, with your own tones (`compose_text_with_ai`).
 - **Polls**: revoting, shuffled options, results hidden until closed and options added by users (`send_poll`).
 - **Bots**: managed bots (`create_managed_bot`), guard bots for joins (`answer_chat_join_query`) and guest chat queries
