@@ -27,7 +27,7 @@ from .rich_block import RichBlock
 
 
 class RichMath(RichBlock):
-    """A mathematical formula in a rich message.
+    """A mathematical formula in a rich message: a block of its own, or a piece of a text.
 
     Parameters:
         expression (``str``):
@@ -46,3 +46,10 @@ class RichMath(RichBlock):
         files: List[Union["raw.base.InputPhoto", "raw.base.InputDocument"]] = None
     ) -> "raw.base.PageBlock":
         return raw.types.PageBlockMath(source=self.expression)
+
+    async def write_inline(
+        self,
+        client: "pyrogram.Client",
+        parse_mode: Optional["enums.ParseMode"] = None
+    ) -> "raw.base.RichText":
+        return raw.types.TextMath(source=self.expression)

@@ -18,10 +18,14 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
-from typing import List, Optional, Union
+import os
+import re
+from typing import BinaryIO, List, Optional, Union
 
 import pyrogram
-from pyrogram import enums, raw
+from pyrogram import enums, raw, utils
+from pyrogram.file_id import FileType
+from pyrogram.parser.rich_text import parse_rich_text
 from pyrogram.raw.core import TLObject
 
 from ..object import Object
@@ -33,11 +37,16 @@ class RichBlock(Object):
     Use one of its subclasses: :obj:`~pyrogram.types.RichHeading`, :obj:`~pyrogram.types.RichParagraph`,
     :obj:`~pyrogram.types.RichFooter`, :obj:`~pyrogram.types.RichDivider`, :obj:`~pyrogram.types.RichQuote`,
     :obj:`~pyrogram.types.RichDetails`, :obj:`~pyrogram.types.RichList`, :obj:`~pyrogram.types.RichCode`,
-    :obj:`~pyrogram.types.RichMath`, :obj:`~pyrogram.types.RichPhoto`, :obj:`~pyrogram.types.RichVideo` or
-    :obj:`~pyrogram.types.RichButtonRow`.
+    :obj:`~pyrogram.types.RichMath`, :obj:`~pyrogram.types.RichPhoto`, :obj:`~pyrogram.types.RichVideo`,
+    :obj:`~pyrogram.types.RichAnimation`, :obj:`~pyrogram.types.RichAudio`, :obj:`~pyrogram.types.RichVoice`,
+    :obj:`~pyrogram.types.RichDocument`, :obj:`~pyrogram.types.RichCollage`, :obj:`~pyrogram.types.RichSlideshow`,
+    :obj:`~pyrogram.types.RichTable`, :obj:`~pyrogram.types.RichMap`, :obj:`~pyrogram.types.RichPullQuote`,
+    :obj:`~pyrogram.types.RichAnchor`, :obj:`~pyrogram.types.RichThinking` or :obj:`~pyrogram.types.RichButtonRow`.
 
     Texts of blocks are formatted like message texts: Markdown and HTML by default, or the *parse_mode* of the
-    :obj:`~pyrogram.types.InputRichMessage`. A raw :obj:`~pyrogram.raw.base.RichText` can be passed instead.
+    :obj:`~pyrogram.types.InputRichMessage`. Instead of a string, a text can be a :obj:`~pyrogram.types.RichText`, a
+    :obj:`~pyrogram.types.RichDate`, a :obj:`~pyrogram.types.RichButton`, a :obj:`~pyrogram.types.RichMath`, a raw
+    :obj:`~pyrogram.raw.base.RichText`, or a list of strings and these, joined into one text.
     """
 
     def __init__(self):
@@ -60,7 +69,7 @@ async def write_blocks(
 ) -> List["raw.base.PageBlock"]:
     """Write a list of blocks; raw page blocks are kept as they are.
 
-    A page block only holds the ID of its photo or video. The files themselves are added to *files*, however deep
+    A page block only holds the ID of its photo or file. The files themselves are added to *files*, however deep
     their block is, and must be sent along with the blocks.
     """
     written = []
@@ -86,6 +95,60 @@ async def upload_media(client: "pyrogram.Client", media: "raw.base.InputMedia") 
             peer=raw.types.InputPeerEmpty() if is_bot else raw.types.InputPeerSelf(),
             media=media
         )
+    )
+
+
+async def get_input_document(
+    client: "pyrogram.Client",
+    file: Union[str, BinaryIO],
+    file_type: "FileType",
+    default_name: str,
+    default_mime_type: str,
+    attributes: List["raw.base.DocumentAttribute"],
+    thumb: Union[str, BinaryIO] = None,
+    **options
+) -> "raw.types.InputDocument":
+    """Get the file of a block as one that is already on the Telegram servers, uploading it first if it isn't.
+
+    *file* is a file_id of the given type, an object that has one (such as Video), an HTTP URL, a local path or a file
+    object. Everything after *file_type* only describes a new upload.
+    """
+    file = getattr(file, "file_id", file)
+
+    if isinstance(file, str) and not os.path.isfile(file):
+        if not re.match("^https?://", file):
+            return utils.get_input_media_from_file_id(file, file_type).id
+
+        media = raw.types.InputMediaDocumentExternal(url=file)
+    else:
+        file_name = os.path.basename(file if isinstance(file, str) else getattr(file, "name", default_name))
+
+        media = raw.types.InputMediaUploadedDocument(
+            file=await client.save_file(file),
+            thumb=await client.save_file(thumb),
+            mime_type=client.guess_mime_type(file_name) or default_mime_type,
+            attributes=[*attributes, raw.types.DocumentAttributeFilename(file_name=file_name)],
+            **options
+        )
+
+    document = (await upload_media(client, media)).document
+
+    return raw.types.InputDocument(
+        id=document.id,
+        access_hash=document.access_hash,
+        file_reference=document.file_reference
+    )
+
+
+async def write_caption(
+    client: "pyrogram.Client",
+    caption: Union[str, "raw.base.RichText", None],
+    credit: Union[str, "raw.base.RichText", None],
+    parse_mode: Optional["enums.ParseMode"] = None
+) -> "raw.types.PageCaption":
+    return raw.types.PageCaption(
+        text=await parse_rich_text(client, caption, parse_mode),
+        credit=await parse_rich_text(client, credit, parse_mode)
     )
 
 

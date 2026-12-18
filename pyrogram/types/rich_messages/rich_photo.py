@@ -25,18 +25,17 @@ from typing import BinaryIO, List, Optional, Union
 import pyrogram
 from pyrogram import enums, raw, utils
 from pyrogram.file_id import FileType
-from pyrogram.parser.rich_text import parse_rich_text
 
-from .rich_block import RichBlock, attach_file, upload_media
+from .rich_block import RichBlock, attach_file, upload_media, write_caption
 
 
 class RichPhoto(RichBlock):
     """A photo in a rich message.
 
     Parameters:
-        photo (``str`` | ``BinaryIO``):
+        photo (``str`` | ``BinaryIO`` | :obj:`~pyrogram.types.Photo`):
             Photo to show.
-            Pass a file_id as string to use a photo that exists on the Telegram servers,
+            Pass a file_id or a Photo object to use a photo that exists on the Telegram servers,
             pass an HTTP URL as a string for Telegram to get a photo from the Internet,
             pass a file path as string to upload a new photo that exists on your local machine, or
             pass a binary file-like object with its attribute ".name" set for in-memory uploads.
@@ -63,7 +62,7 @@ class RichPhoto(RichBlock):
 
     def __init__(
         self,
-        photo: Union[str, BinaryIO],
+        photo: Union[str, BinaryIO, "pyrogram.types.Photo"],
         caption: Union[str, "raw.base.RichText"] = None,
         credit: Union[str, "raw.base.RichText"] = None,
         has_spoiler: bool = None
@@ -77,13 +76,15 @@ class RichPhoto(RichBlock):
 
     async def _get_input_photo(self, client: "pyrogram.Client") -> "raw.types.InputPhoto":
         """Get the photo as one that is already on the Telegram servers, uploading it first if it isn't."""
-        if isinstance(self.photo, str) and not os.path.isfile(self.photo):
-            if not re.match("^https?://", self.photo):
-                return utils.get_input_media_from_file_id(self.photo, FileType.PHOTO).id
+        photo = getattr(self.photo, "file_id", self.photo)
 
-            media = raw.types.InputMediaPhotoExternal(url=self.photo)
+        if isinstance(photo, str) and not os.path.isfile(photo):
+            if not re.match("^https?://", photo):
+                return utils.get_input_media_from_file_id(photo, FileType.PHOTO).id
+
+            media = raw.types.InputMediaPhotoExternal(url=photo)
         else:
-            media = raw.types.InputMediaUploadedPhoto(file=await client.save_file(self.photo))
+            media = raw.types.InputMediaUploadedPhoto(file=await client.save_file(photo))
 
         photo = (await upload_media(client, media)).photo
 
@@ -100,9 +101,6 @@ class RichPhoto(RichBlock):
 
         return raw.types.PageBlockPhoto(
             photo_id=photo.id,
-            caption=raw.types.PageCaption(
-                text=await parse_rich_text(client, self.caption, parse_mode),
-                credit=await parse_rich_text(client, self.credit, parse_mode)
-            ),
+            caption=await write_caption(client, self.caption, self.credit, parse_mode),
             spoiler=self.has_spoiler or None
         )

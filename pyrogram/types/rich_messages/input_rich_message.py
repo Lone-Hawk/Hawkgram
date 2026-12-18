@@ -18,7 +18,7 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
-from typing import List, Optional, Union
+from typing import Dict, List, Optional, Union
 
 import pyrogram
 from pyrogram import enums, raw
@@ -34,8 +34,8 @@ class InputRichMessage(Object):
 
     Parameters:
         blocks (List of :obj:`~pyrogram.types.RichBlock`, *optional*):
-            Blocks of the message: headings, paragraphs, photos, videos, collapsible sections, quotes, lists, button
-            rows and more.
+            Blocks of the message: headings, paragraphs, photos, videos and other files, collapsible sections,
+            quotes, lists, button rows and more.
             Raw :obj:`~pyrogram.raw.base.PageBlock` objects are accepted too, for blocks with no type of their own.
 
         html (``str``, *optional*):
@@ -53,6 +53,12 @@ class InputRichMessage(Object):
 
         disable_auto_links (``bool``, *optional*):
             Pass True to disable automatic detection of links, email addresses and similar entities.
+
+        media (Dict of ``str`` to :obj:`~pyrogram.types.RichBlock`, *optional*):
+            Files used in *html* or *markdown*, by a name you choose (letters, digits, "_" and "-"). Refer to them with
+            ``tg://photo?id=name``, ``tg://video?id=name``, ``tg://audio?id=name`` or ``tg://document?id=name``.
+            The files are blocks such as :obj:`~pyrogram.types.RichPhoto` and :obj:`~pyrogram.types.RichVideo`; their
+            captions are ignored, write them in the text instead.
     """
 
     def __init__(
@@ -62,12 +68,16 @@ class InputRichMessage(Object):
         markdown: str = None,
         parse_mode: Optional["enums.ParseMode"] = None,
         is_rtl: bool = None,
-        disable_auto_links: bool = None
+        disable_auto_links: bool = None,
+        media: Dict[str, "pyrogram.types.RichBlock"] = None
     ):
         super().__init__()
 
         if sum(x is not None for x in (blocks, html, markdown)) != 1:
             raise ValueError("Pass exactly one of blocks, html or markdown")
+
+        if media and blocks is not None:
+            raise ValueError("media is for html and markdown only: blocks hold their own files")
 
         self.blocks = blocks
         self.html = html
@@ -75,15 +85,37 @@ class InputRichMessage(Object):
         self.parse_mode = parse_mode
         self.is_rtl = is_rtl
         self.disable_auto_links = disable_auto_links
+        self.media = media
+
+    async def _write_media(self, client: "pyrogram.Client") -> Optional[List["raw.base.InputRichFile"]]:
+        written = []
+
+        for name, block in (self.media or {}).items():
+            files = []
+            await write_blocks(client, [block], self.parse_mode, files)
+
+            if len(files) != 1:
+                raise TypeError(f"{type(block).__name__} can't be used as media: it doesn't show exactly one file")
+
+            if isinstance(files[0], raw.types.InputPhoto):
+                written.append(raw.types.InputRichFilePhoto(id=name, photo=files[0]))
+            else:
+                written.append(raw.types.InputRichFileDocument(id=name, document=files[0]))
+
+        return written or None
 
     async def write(self, client: "pyrogram.Client") -> "raw.base.InputRichMessage":
         options = dict(rtl=self.is_rtl or None, noautolink=self.disable_auto_links or None)
 
         if self.html is not None:
-            return raw.types.InputRichMessageHTML(html=self.html, **options)
+            return raw.types.InputRichMessageHTML(
+                html=self.html, files=await self._write_media(client), **options
+            )
 
         if self.markdown is not None:
-            return raw.types.InputRichMessageMarkdown(markdown=self.markdown, **options)
+            return raw.types.InputRichMessageMarkdown(
+                markdown=self.markdown, files=await self._write_media(client), **options
+            )
 
         files = []
         blocks = await write_blocks(client, self.blocks, self.parse_mode, files)

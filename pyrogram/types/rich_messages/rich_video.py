@@ -18,25 +18,22 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
-import os
-import re
 from typing import BinaryIO, List, Optional, Union
 
 import pyrogram
-from pyrogram import enums, raw, utils
+from pyrogram import enums, raw
 from pyrogram.file_id import FileType
-from pyrogram.parser.rich_text import parse_rich_text
 
-from .rich_block import RichBlock, attach_file, upload_media
+from .rich_block import RichBlock, attach_file, get_input_document, write_caption
 
 
 class RichVideo(RichBlock):
     """A video in a rich message.
 
     Parameters:
-        video (``str`` | ``BinaryIO``):
+        video (``str`` | ``BinaryIO`` | :obj:`~pyrogram.types.Video`):
             Video to show.
-            Pass a file_id as string to use a video that exists on the Telegram servers,
+            Pass a file_id or a Video object to use a video that exists on the Telegram servers,
             pass an HTTP URL as a string for Telegram to get a video from the Internet,
             pass a file path as string to upload a new video that exists on your local machine, or
             pass a binary file-like object with its attribute ".name" set for in-memory uploads.
@@ -79,7 +76,7 @@ class RichVideo(RichBlock):
 
     def __init__(
         self,
-        video: Union[str, BinaryIO],
+        video: Union[str, BinaryIO, "pyrogram.types.Video"],
         caption: Union[str, "raw.base.RichText"] = None,
         credit: Union[str, "raw.base.RichText"] = None,
         has_spoiler: bool = None,
@@ -99,54 +96,28 @@ class RichVideo(RichBlock):
         self.height = height
         self.thumb = thumb
 
-    async def _get_input_document(self, client: "pyrogram.Client") -> "raw.types.InputDocument":
-        """Get the video as one that is already on the Telegram servers, uploading it first if it isn't."""
-        if isinstance(self.video, str) and not os.path.isfile(self.video):
-            if not re.match("^https?://", self.video):
-                return utils.get_input_media_from_file_id(self.video, FileType.VIDEO).id
-
-            media = raw.types.InputMediaDocumentExternal(url=self.video)
-        else:
-            path = self.video if isinstance(self.video, str) else getattr(self.video, "name", "video.mp4")
-            file_name = os.path.basename(path)
-
-            media = raw.types.InputMediaUploadedDocument(
-                file=await client.save_file(self.video),
-                thumb=await client.save_file(self.thumb),
-                mime_type=client.guess_mime_type(file_name) or "video/mp4",
-                attributes=[
-                    raw.types.DocumentAttributeVideo(
-                        supports_streaming=True,
-                        duration=self.duration,
-                        w=self.width,
-                        h=self.height
-                    ),
-                    raw.types.DocumentAttributeFilename(file_name=file_name)
-                ]
-            )
-
-        document = (await upload_media(client, media)).document
-
-        return raw.types.InputDocument(
-            id=document.id,
-            access_hash=document.access_hash,
-            file_reference=document.file_reference
-        )
-
     async def write(
         self,
         client: "pyrogram.Client",
         parse_mode: Optional["enums.ParseMode"] = None,
         files: List[Union["raw.base.InputPhoto", "raw.base.InputDocument"]] = None
     ) -> "raw.base.PageBlock":
-        video = await self._get_input_document(client)
+        video = await get_input_document(
+            client, self.video, FileType.VIDEO, "video.mp4", "video/mp4",
+            attributes=[
+                raw.types.DocumentAttributeVideo(
+                    supports_streaming=True,
+                    duration=self.duration,
+                    w=self.width,
+                    h=self.height
+                )
+            ],
+            thumb=self.thumb
+        )
         attach_file(files, video)
 
         return raw.types.PageBlockVideo(
             video_id=video.id,
-            caption=raw.types.PageCaption(
-                text=await parse_rich_text(client, self.caption, parse_mode),
-                credit=await parse_rich_text(client, self.credit, parse_mode)
-            ),
+            caption=await write_caption(client, self.caption, self.credit, parse_mode),
             spoiler=self.has_spoiler or None
         )

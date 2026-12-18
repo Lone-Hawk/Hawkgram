@@ -54,6 +54,7 @@ from .requested_chat import RequestedChat
 from .requested_chats import RequestedChats
 from .requested_user import RequestedUser
 from .sent_web_app_message import SentWebAppMessage
+from .switch_inline_query_chosen_chat import SwitchInlineQueryChosenChat
 from .web_app_info import WebAppInfo
 from .bot_access_settings import BotAccessSettings
 from .guest_chat_query import GuestChatQuery
@@ -85,6 +86,7 @@ __all__ = [
     "RequestedChat",
     "RequestedUser",
     "LoginUrl",
+    "SwitchInlineQueryChosenChat",
     "BotCommand",
     "BotCommandScope",
     "BotCommandScopeAllChatAdministrators",

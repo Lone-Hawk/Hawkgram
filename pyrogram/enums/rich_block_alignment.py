@@ -24,7 +24,8 @@ from .auto_name import AutoName
 
 
 class RichBlockAlignment(AutoName):
-    """Horizontal alignment of a block of a rich message, used in :obj:`~pyrogram.types.RichButtonRow`."""
+    """Horizontal alignment in a rich message, used in :obj:`~pyrogram.types.RichButtonRow` and
+    :obj:`~pyrogram.types.RichTableCell`."""
 
     LEFT = auto()
     "Aligned to the left"

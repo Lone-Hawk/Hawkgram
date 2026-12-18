@@ -102,6 +102,11 @@ class RichMessage(Object):
 
         text (``str``, *property*):
             The whole message as plain text, one block per line.
+
+        rich_blocks (List of :obj:`~pyrogram.types.RichBlock`, *property*):
+            Content of the message as the types that send it, such as :obj:`~pyrogram.types.RichHeading` and
+            :obj:`~pyrogram.types.RichTable`. Their texts are strings with ``entities``, ``markdown`` and ``html``, and
+            their files are objects such as :obj:`~pyrogram.types.Photo`. Blocks with no type of their own stay raw.
     """
 
     def __init__(
@@ -132,6 +137,15 @@ class RichMessage(Object):
             lines.extend(_block_to_lines(block))
 
         return "\n".join(line for line in lines if line)
+
+    @property
+    def rich_blocks(self) -> List[Union["types.RichBlock", "raw.base.PageBlock"]]:
+        from ..rich_messages.received import BlockReader
+
+        source = self._raw
+        reader = BlockReader(self._client, source.photos if source else [], source.documents if source else [])
+
+        return reader.read_blocks(self.blocks)
 
     @staticmethod
     def _parse(

@@ -44,6 +44,9 @@ from .profile_color import ProfileColor
 from .reaction_type import ReactionType
 from .reply_color import ReplyColor
 from .rich_block_alignment import RichBlockAlignment
+from .rich_list_style import RichListStyle
+from .rich_text_style import RichTextStyle
+from .rich_vertical_alignment import RichVerticalAlignment
 from .sent_code_type import SentCodeType
 from .stories_privacy_rules import StoriesPrivacyRules
 from .story_privacy import StoryPrivacy
@@ -78,6 +81,9 @@ __all__ = [
     'ReactionType',
     'ReplyColor',
     'RichBlockAlignment',
+    'RichListStyle',
+    'RichTextStyle',
+    'RichVerticalAlignment',
     'SentCodeType',
     "StoriesPrivacyRules",
     "StoryPrivacy",

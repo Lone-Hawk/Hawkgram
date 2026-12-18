@@ -28,6 +28,7 @@ from .download_media import DownloadMedia
 from .edit_inline_caption import EditInlineCaption
 from .edit_inline_media import EditInlineMedia
 from .edit_inline_reply_markup import EditInlineReplyMarkup
+from .edit_inline_rich_message import EditInlineRichMessage
 from .edit_inline_text import EditInlineText
 from .edit_message_caption import EditMessageCaption
 from .edit_message_media import EditMessageMedia
@@ -92,6 +93,7 @@ from .get_rich_message import GetRichMessage
 from .get_unread_poll_votes import GetUnreadPollVotes
 from .read_poll_votes import ReadPollVotes
 from .send_rich_message import SendRichMessage
+from .send_rich_message_draft import SendRichMessageDraft
 from .translate_rich_message import TranslateRichMessage
 
 class Messages(
@@ -136,6 +138,7 @@ class Messages(
     SendCachedMedia,
     GetChatHistoryCount,
     ReadChatHistory,
+    EditInlineRichMessage,
     EditInlineText,
     EditInlineCaption,
     EditInlineMedia,
@@ -169,6 +172,7 @@ class Messages(
     GetUnreadPollVotes,
     ReadPollVotes,
     SendRichMessage,
+    SendRichMessageDraft,
     TranslateRichMessage,
 ):
     pass

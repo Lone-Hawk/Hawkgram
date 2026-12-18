@@ -3,6 +3,34 @@
 What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
 [README](README.md) has an overview of what it does differently.
 
+## Unreleased
+
+- **Every kind of rich message block can be built without raw Telegram objects.** New blocks:
+  - `RichAnimation` (GIFs), `RichAudio`, `RichVoice` and `RichDocument`. Like `RichPhoto` and `RichVideo`, they take a
+    local file, a URL, a file_id or a file object, with an optional caption and credit.
+  - `RichCollage` and `RichSlideshow` show several photos and videos together or one at a time.
+  - `RichTable`, with `RichTableCell` to align cells or make them cover several columns or rows.
+  - `RichMap`, `RichPullQuote`, and `RichAnchor` to link to a place in the same message.
+- **Lists can have checkboxes and other numbering.** Use `RichListItem` for a checkbox or an item's own number, and
+  `style=` for letters or Roman numerals.
+- **Texts in blocks can be made of pieces.** Pass a list instead of a string to mix formatted text with `RichText`
+  (subscript, superscript, highlighted), formulas, buttons and `RichDate`, a date shown in the reader's language.
+  `RichText` can also have its own parse mode, for example none for a user's name.
+- **Bots can show a rich message while it is being written.** `send_rich_message_draft` shows and updates a preview,
+  with `RichThinking` as a placeholder.
+- **Rich messages sent through inline mode can be edited**, with `edit_inline_rich_message`.
+- **HTML and Markdown can use your own files.** Pass them as `media=` to `InputRichMessage` and refer to them by name.
+- **Received rich messages can be read block by block.** `RichMessage.rich_blocks` gives the content as the same types
+  that send it: headings, tables with their cells, lists with their checkboxes, photos and so on. Texts are strings
+  with `entities`, `markdown` and `html`. The blocks can be changed and sent again. `RichMessage.blocks` still holds
+  the raw objects.
+- **Buttons in rich messages can do more:** log a user in, start an inline query, or be disabled.
+- **Inline query buttons can limit which kinds of chat the user chooses from**, with the new
+  `SwitchInlineQueryChosenChat`, in rich messages and in normal inline keyboards. In received keyboards, such a button
+  now has `switch_inline_query_chosen_chat` instead of `switch_inline_query`; before, the limits were lost.
+- **Fixed:** `RichButton(user_id=...)` used a form that Telegram only uses in messages it sends to you, so Telegram
+  could refuse the message.
+
 ## Hawkgram 1.7.0: photos and videos in rich messages, fewer MongoDB requests
 
 - **Rich messages can have photos and videos.** The new `RichPhoto` and `RichVideo` blocks show a photo or video from a

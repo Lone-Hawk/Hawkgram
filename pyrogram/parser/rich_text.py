@@ -18,7 +18,7 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
-"""Turn formatted text (text + message entities) into the RichText tree used by rich messages."""
+"""Turn formatted text (text + message entities) into the RichText tree used by rich messages, and back."""
 
 from typing import List, Optional, Tuple, Union
 
@@ -37,6 +37,27 @@ _WRAPPERS = {
     raw.types.MessageEntitySpoiler: raw.types.TextSpoiler,
 }
 
+# The other way round, with the entities that only Telegram adds
+_ENTITIES = {
+    raw.types.TextBold: raw.types.MessageEntityBold,
+    raw.types.TextItalic: raw.types.MessageEntityItalic,
+    raw.types.TextUnderline: raw.types.MessageEntityUnderline,
+    raw.types.TextStrike: raw.types.MessageEntityStrike,
+    raw.types.TextFixed: raw.types.MessageEntityCode,
+    raw.types.TextSpoiler: raw.types.MessageEntitySpoiler,
+    raw.types.TextMention: raw.types.MessageEntityMention,
+    raw.types.TextHashtag: raw.types.MessageEntityHashtag,
+    raw.types.TextCashtag: raw.types.MessageEntityCashtag,
+    raw.types.TextBotCommand: raw.types.MessageEntityBotCommand,
+    raw.types.TextAutoUrl: raw.types.MessageEntityUrl,
+    raw.types.TextAutoEmail: raw.types.MessageEntityEmail,
+    raw.types.TextAutoPhone: raw.types.MessageEntityPhone,
+    raw.types.TextBankCard: raw.types.MessageEntityBankCard,
+    raw.types.TextTonAddress: raw.types.MessageEntityTonAddress,
+}
+
+_DATE_FLAGS = ("relative", "short_time", "long_time", "short_date", "long_date", "day_of_week")
+
 _Span = Tuple[int, int, "raw.base.MessageEntity"]  # (start, end, entity), in UTF-16 code units
 
 
@@ -54,7 +75,12 @@ class _Text:
 
 
 def _concat(parts: List["raw.base.RichText"]) -> "raw.base.RichText":
-    parts = [p for p in parts if not isinstance(p, raw.types.TextEmpty)]
+    flat = []
+
+    for part in parts:
+        flat.extend(part.texts if isinstance(part, raw.types.TextConcat) else [part])
+
+    parts = [p for p in flat if not isinstance(p, raw.types.TextEmpty)]
 
     if not parts:
         return raw.types.TextEmpty()
@@ -150,15 +176,88 @@ def entities_to_rich_text(text: str, entities: Optional[List["raw.base.MessageEn
     return _build(text, 0, len(text), spans)
 
 
+def _to_entity(rich_text: "raw.base.RichText", offset: int, length: int) -> Optional["raw.base.MessageEntity"]:
+    """The message entity that says the same as a RichText, or None if there isn't one."""
+    place = dict(offset=offset, length=length)
+    kind = _ENTITIES.get(type(rich_text))
+
+    if kind is not None:
+        return kind(**place)
+
+    if isinstance(rich_text, raw.types.TextCustomEmoji):
+        return raw.types.MessageEntityCustomEmoji(document_id=rich_text.document_id, **place)
+
+    if isinstance(rich_text, raw.types.TextDate):
+        flags = {name: getattr(rich_text, name) or None for name in _DATE_FLAGS}
+        return raw.types.MessageEntityFormattedDate(date=rich_text.date, **flags, **place)
+
+    if isinstance(rich_text, raw.types.TextUrl):
+        url = rich_text.url
+    elif isinstance(rich_text, raw.types.TextEmail):
+        url = f"mailto:{rich_text.email}"
+    elif isinstance(rich_text, raw.types.TextPhone):
+        url = f"tel:{rich_text.phone}"
+    elif isinstance(rich_text, raw.types.TextMentionName):
+        url = f"tg://user?id={rich_text.user_id}"
+    else:
+        return None
+
+    return raw.types.MessageEntityTextUrl(url=url, **place)
+
+
+def rich_text_to_entities(rich_text: "raw.base.RichText") -> Tuple[str, List["raw.base.MessageEntity"]]:
+    """Convert a RichText tree into its plain text and the message entities of that text.
+
+    Formatting without a message entity (subscript, marked, anchors, buttons, ...) leaves its text unformatted.
+    """
+    parts = []
+    entities = []
+
+    def walk(node, offset: int) -> int:
+        """Add a node that starts at the given offset and return the offset of its end, in UTF-16 code units."""
+        if isinstance(node, raw.types.TextConcat):
+            for text in node.texts:
+                offset = walk(text, offset)
+
+            return offset
+
+        # Outer entities go before the ones inside them
+        index = len(entities)
+
+        if isinstance(node, (raw.types.TextPlain, raw.types.TextCustomEmoji, raw.types.TextMath)):
+            content = getattr(node, "text", None) or getattr(node, "alt", None) or getattr(node, "source", None) or ""
+            parts.append(content)
+            end = offset + len(_Text(content))
+        else:
+            # Every other RichText wraps its content in "text", except the ones without any
+            inner = getattr(node, "text", None)
+            end = walk(inner, offset) if inner is not None else offset
+
+        entity = _to_entity(node, offset, end - offset) if end > offset else None
+
+        if entity is not None:
+            entities.insert(index, entity)
+
+        return end
+
+    walk(rich_text, 0)
+
+    return "".join(parts), entities
+
+
 async def parse_rich_text(
     client: "pyrogram.Client",
-    text: Union[str, "raw.base.RichText", None],
-    parse_mode: Optional["enums.ParseMode"] = None
+    text: Union[str, "raw.base.RichText", "pyrogram.types.RichText", list, None],
+    parse_mode: Optional["enums.ParseMode"] = None,
+    keep_spaces: bool = False
 ) -> "raw.base.RichText":
     """Turn formatted text into a RichText, using the client's text parser.
 
     A raw RichText is returned as it is. A string is parsed like a message text: with the client's parse mode
-    (Markdown and HTML by default) unless *parse_mode* is given.
+    (Markdown and HTML by default) unless *parse_mode* is given. A list is a text made of several pieces: strings and
+    objects that can be part of a text, such as RichText, RichDate, RichButton and RichMath.
+
+    The text parser removes the spaces around a text. *keep_spaces* keeps them, for a text that is part of another.
     """
     if text is None:
         return raw.types.TextEmpty()
@@ -166,6 +265,31 @@ async def parse_rich_text(
     if isinstance(text, TLObject):
         return text
 
-    parsed = await client.parser.parse(str(text), parse_mode)
+    if isinstance(text, (list, tuple)):
+        return _concat([await parse_rich_text(client, piece, parse_mode, keep_spaces=True) for piece in text])
 
-    return entities_to_rich_text(parsed["message"], parsed["entities"])
+    # A text of a received rich message: send exactly what was received
+    if getattr(text, "rich_text", None) is not None:
+        return text.rich_text
+
+    if hasattr(text, "write_inline"):
+        return await text.write_inline(client, parse_mode)
+
+    if hasattr(text, "write"):
+        raise TypeError(f"{type(text).__name__} can't be used inside a text")
+
+    text = str(text)
+
+    if keep_spaces and not text.strip():
+        return entities_to_rich_text(text, None)
+
+    parsed = await client.parser.parse(text, parse_mode)
+    rich_text = entities_to_rich_text(parsed["message"], parsed["entities"])
+
+    if not keep_spaces:
+        return rich_text
+
+    before = text[:len(text) - len(text.lstrip())]
+    after = text[len(text.rstrip()):]
+
+    return _concat([entities_to_rich_text(before, None), rich_text, entities_to_rich_text(after, None)])

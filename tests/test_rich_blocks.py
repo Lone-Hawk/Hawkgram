@@ -20,11 +20,12 @@
 
 """Offline tests for building rich messages from high-level blocks, and rich ephemeral messages."""
 
+from datetime import datetime
 from io import BytesIO
 
 import pytest
 
-from pyrogram import enums, raw, types
+from pyrogram import enums, raw, types, utils
 from pyrogram.file_id import FileId, FileType, ThumbnailSource
 from pyrogram.parser.rich_text import entities_to_rich_text, parse_rich_text
 
@@ -218,7 +219,9 @@ async def test_buttons(client):
     assert data.type == wire(T.InlineButtonTypeCallback(data=b"press")) and data.style.bg_danger
     assert app.type == T.InlineButtonTypeWebView(url="https://app.example.com") and app.style.bg_success
     assert copy.type == T.InlineButtonTypeCopy(copy_text="code") and copy.style.link
-    assert profile.type == T.InlineButtonTypeUserProfile(user_id=USER_ID) and profile.style is None
+    # Buttons that are sent name the user with an access hash; InlineButtonTypeUserProfile is for received ones
+    assert profile.type == T.InputInlineButtonTypeUserProfile(user_id=T.InputUser(user_id=USER_ID, access_hash=7))
+    assert profile.style is None
     assert raw_bytes.type.data == b"\x00\x01"
 
     # Without an alignment the buttons stretch over the whole width
@@ -493,6 +496,458 @@ async def test_photos_and_videos_are_attached_separately(client):
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# GIFs, audios and documents
+# ---------------------------------------------------------------------------------------------------------------
+
+def file_id(file_type, media_id=40):
+    return FileId(file_type=file_type, dc_id=2, media_id=media_id, access_hash=11, file_reference=b"ref").encode()
+
+
+CAPTION = T.PageCaption(text=T.TextBold(text=plain("x")), credit=T.TextItalic(text=plain("me")))
+
+# Name of the type, type of its file_ids, raw block it becomes
+FILE_BLOCKS = [
+    ("RichAnimation", FileType.ANIMATION, T.PageBlockVideo(video_id=40, caption=CAPTION, autoplay=True, loop=True)),
+    ("RichAudio", FileType.AUDIO, T.PageBlockAudio(audio_id=40, caption=CAPTION)),
+    ("RichDocument", FileType.DOCUMENT, T.PageBlockDocument(document_id=40, caption=CAPTION)),
+    ("RichVoice", FileType.VOICE, T.PageBlockAudio(audio_id=40, caption=CAPTION)),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, file_type, block", FILE_BLOCKS)
+async def test_file_block_from_file_id_needs_no_upload(client, name, file_type, block):
+    message = await write_message(
+        client, getattr(types, name)(file_id(file_type), caption="**x**", credit="__me__")
+    )
+
+    assert message.blocks == [wire(block)]
+    assert message.documents == [input_document(40)] and not message.photos and client.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, file_type, block", FILE_BLOCKS)
+async def test_file_block_from_url_is_fetched_by_telegram(client, saved_files, name, file_type, block):
+    client.responses = [uploaded_video(40)]
+
+    message = await write_message(client, getattr(types, name)("https://example.com/file"))
+
+    assert client.requests[0].media == T.InputMediaDocumentExternal(url="https://example.com/file")
+    assert saved_files == [] and message.documents == [input_document(40)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, file_type, block", FILE_BLOCKS)
+async def test_file_block_rejects_other_file_ids_and_bad_strings(client, name, file_type, block):
+    for value in (video_file_id(), "missing.bin"):
+        with pytest.raises(ValueError):
+            await write_message(client, getattr(types, name)(value))
+
+
+async def upload_block(client, tmp_path, name, build):
+    """Send a block with a new local file and return the media uploaded for it."""
+    path = tmp_path / name
+    path.write_bytes(b"data")
+    client.responses = [uploaded_video(40)]
+
+    message = await write_message(client, build(str(path)))
+
+    request, = client.requests
+    assert isinstance(request, raw.functions.messages.UploadMedia)
+    assert message.documents == [input_document(40)]
+    return request.media
+
+
+@pytest.mark.asyncio
+async def test_animation_spoiler(client):
+    message = await write_message(client, types.RichAnimation(file_id(FileType.ANIMATION), has_spoiler=True))
+
+    assert message.blocks[0].spoiler is True
+
+
+@pytest.mark.asyncio
+async def test_animation_is_uploaded_as_a_gif(client, saved_files, tmp_path):
+    media = await upload_block(client, tmp_path, "cat.gif", lambda path: types.RichAnimation(
+        path, duration=3, width=320, height=240, thumb="thumb.jpg"))
+
+    assert media.mime_type == "image/gif" and media.thumb is not None and media.nosound_video is True
+    assert media.attributes == [
+        T.DocumentAttributeVideo(supports_streaming=True, duration=3, w=320, h=240),
+        T.DocumentAttributeAnimated(),
+        T.DocumentAttributeFilename(file_name="cat.gif"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_audio_is_uploaded_as_music(client, saved_files, tmp_path):
+    media = await upload_block(client, tmp_path, "song.mp3", lambda path: types.RichAudio(
+        path, duration=200, performer="Ana", title="Song", thumb="thumb.jpg"))
+
+    assert media.mime_type == "audio/mpeg" and media.thumb is not None
+    assert media.attributes == [
+        T.DocumentAttributeAudio(duration=200, performer="Ana", title="Song"),
+        T.DocumentAttributeFilename(file_name="song.mp3"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_voice_is_uploaded_as_a_voice_message(client, saved_files, tmp_path):
+    media = await upload_block(client, tmp_path, "note.ogg", lambda path: types.RichVoice(path, duration=7))
+
+    assert media.mime_type == "audio/ogg"
+    assert media.attributes == [
+        T.DocumentAttributeAudio(duration=7, voice=True),
+        T.DocumentAttributeFilename(file_name="note.ogg"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_document_stays_a_file_whatever_it_holds(client, saved_files, tmp_path):
+    # Without force_file Telegram turns a video sent as a document into a video
+    media = await upload_block(client, tmp_path, "movie.mp4", lambda path: types.RichDocument(path, thumb="t.jpg"))
+
+    assert media.force_file is True and media.mime_type == "video/mp4" and media.thumb is not None
+    assert media.attributes == [T.DocumentAttributeFilename(file_name="movie.mp4")]
+
+
+@pytest.mark.asyncio
+async def test_document_with_an_unknown_type(client, saved_files, tmp_path):
+    media = await upload_block(client, tmp_path, "data.unknownext", types.RichDocument)
+
+    assert media.mime_type == "application/octet-stream" and media.thumb is None
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Collages, slideshows, maps, anchors, pull quotes and the thinking placeholder
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, raw_type", [("RichCollage", T.PageBlockCollage),
+                                            ("RichSlideshow", T.PageBlockSlideshow)])
+async def test_groups_of_media(client, name, raw_type):
+    message = await write_message(client, getattr(types, name)(
+        [types.RichPhoto(photo_file_id(1)), types.RichVideo(video_file_id(2))], caption="**x**", credit="__me__"
+    ))
+
+    group, = message.blocks
+    assert isinstance(group, raw_type) and group.caption == CAPTION
+    assert group.items[0].photo_id == 1 and group.items[1].video_id == 2
+    assert message.photos == [input_photo(1)] and message.documents == [input_document(2)]
+
+
+@pytest.mark.asyncio
+async def test_map(client):
+    block = await write(client, types.RichMap(41.5, 12.25, zoom=14, width=600, height=300, caption="**x**",
+                                              credit="__me__"))
+    assert block == wire(T.InputPageBlockMap(geo=T.InputGeoPoint(lat=41.5, long=12.25), zoom=14, w=600, h=300,
+                                             caption=CAPTION))
+
+    # Like the Bot API, values that aren't given are left to Telegram
+    default = await write(client, types.RichMap(1.0, 2.0))
+    assert (default.zoom, default.w, default.h) == (0, 0, 0)
+
+
+@pytest.mark.asyncio
+async def test_anchor_and_links_to_it(client):
+    assert await write(client, types.RichAnchor("rules")) == T.PageBlockAnchor(name="rules")
+
+    link = T.PageBlockParagraph(text=T.TextUrl(text=plain("Rules"), url="#rules", webpage_id=0))
+    assert await write(client, types.RichParagraph("[Rules](#rules)")) == link
+    assert await write(client, types.RichParagraph('<a href="#rules">Rules</a>')) == link
+
+
+@pytest.mark.asyncio
+async def test_pull_quote_and_thinking(client):
+    assert await write(client, types.RichPullQuote("**x**", credit="me")) == T.PageBlockPullquote(
+        text=T.TextBold(text=plain("x")), caption=plain("me")
+    )
+    assert await write(client, types.RichThinking("Searching...")) == T.PageBlockThinking(text=plain("Searching..."))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Tables
+# ---------------------------------------------------------------------------------------------------------------
+
+def cell(text=None, **kwargs):
+    return wire(T.PageTableCell(text=plain(text) if text else None, **kwargs))
+
+
+@pytest.mark.asyncio
+async def test_table_of_texts(client):
+    table = await write(client, types.RichTable([["Name", "**Year**"], ["Avatar", 2009], ["", None]]))
+
+    assert table.title == T.TextEmpty() and not (table.bordered or table.striped or table.compact)
+    assert [row.cells for row in table.rows] == [
+        [cell("Name"), wire(T.PageTableCell(text=T.TextBold(text=plain("Year"))))],
+        [cell("Avatar"), cell("2009")],
+        [cell(), cell()],
+    ]
+
+
+@pytest.mark.asyncio
+async def test_table_look_and_header(client):
+    table = await write(client, types.RichTable(
+        [["A", types.RichTableCell("B")], ["c", "d"]], title="**T**", has_header=True,
+        is_bordered=True, is_striped=True, is_compact=True
+    ))
+
+    assert table.title == T.TextBold(text=plain("T"))
+    assert table.bordered is True and table.striped is True and table.compact is True
+    assert [c.header or None for row in table.rows for c in row.cells] == [True, True, None, None]
+
+
+@pytest.mark.asyncio
+async def test_table_cells(client):
+    H, V = enums.RichBlockAlignment, enums.RichVerticalAlignment
+    table = await write(client, types.RichTable([[
+        types.RichTableCell("wide", colspan=2, rowspan=3, is_header=True),
+        types.RichTableCell("a", alignment=H.CENTER, vertical_alignment=V.MIDDLE),
+        types.RichTableCell("b", alignment=H.RIGHT, vertical_alignment=V.BOTTOM),
+        types.RichTableCell("c", alignment=H.LEFT, vertical_alignment=V.TOP, colspan=1, rowspan=1),
+        types.RichTableCell(),
+    ]]))
+
+    assert table.rows[0].cells == [
+        cell("wide", colspan=2, rowspan=3, header=True),
+        cell("a", align_center=True, valign_middle=True),
+        cell("b", align_right=True, valign_bottom=True),
+        cell("c"),
+        cell(),
+    ]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# List items
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_checklist(client):
+    bullets = await write(client, types.RichList([
+        types.RichListItem("**done**", is_checked=True),
+        types.RichListItem("open", is_checked=False),
+        types.RichListItem(blocks=[types.RichDivider()], is_checked=True),
+        types.RichListItem("plain"),
+    ]))
+
+    assert bullets == wire(T.PageBlockList(items=[
+        T.PageListItemText(text=T.TextBold(text=plain("done")), checkbox=True, checked=True),
+        T.PageListItemText(text=plain("open"), checkbox=True),
+        T.PageListItemBlocks(blocks=[T.PageBlockDivider()], checkbox=True, checked=True),
+        T.PageListItemText(text=plain("plain")),
+    ]))
+
+
+@pytest.mark.asyncio
+async def test_numbering_of_ordered_lists(client):
+    numbered = await write(client, types.RichList(
+        ["a", types.RichListItem("b", value=7, style=enums.RichListStyle.LOWER_ALPHA, is_checked=False)],
+        is_ordered=True, style=enums.RichListStyle.UPPER_ROMAN, is_reversed=True
+    ))
+
+    assert numbered == wire(T.PageBlockOrderedList(items=[
+        T.PageListOrderedItemText(text=plain("a")),
+        T.PageListOrderedItemText(text=plain("b"), value=7, type="a", checkbox=True),
+    ], type="I", reversed=True))
+    assert [s.value for s in enums.RichListStyle] == ["1", "a", "A", "i", "I"]
+
+
+def test_list_item_needs_a_text_or_blocks():
+    for kwargs in ({}, {"text": "a", "blocks": [types.RichDivider()]}):
+        with pytest.raises(ValueError):
+            types.RichListItem(**kwargs)
+
+
+@pytest.mark.asyncio
+async def test_files_in_list_items_are_attached(client):
+    message = await write_message(client, types.RichList([types.RichListItem(blocks=[
+        types.RichPhoto(photo_file_id())])]))
+
+    assert message.photos == [input_photo()]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Texts made of pieces
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_text_made_of_pieces_keeps_its_spaces(client):
+    S = enums.RichTextStyle
+    paragraph = await write(client, types.RichParagraph([
+        "Water is **H**", types.RichText("2", S.SUBSCRIPT), "O, area in m", types.RichText("2", S.SUPERSCRIPT),
+        " is ", types.RichText("**new**", S.MARKED), "  ", types.RichMath("e=mc^2"), T.TextItalic(text=plain("!"))
+    ]))
+
+    assert paragraph.text == concat(
+        plain("Water is "), T.TextBold(text=plain("H")),
+        T.TextSubscript(text=plain("2")), plain("O, area in m"), T.TextSuperscript(text=plain("2")),
+        plain(" "), plain("is"), plain(" "), T.TextMarked(text=T.TextBold(text=plain("new"))), plain("  "),
+        T.TextMath(source="e=mc^2"), T.TextItalic(text=plain("!")),
+    )
+
+
+@pytest.mark.asyncio
+async def test_text_pieces_nest_and_can_be_anchors(client):
+    note = types.RichText(["See ", types.RichText("1", enums.RichTextStyle.SUPERSCRIPT)], anchor="note-1")
+    assert await parse_rich_text(client, note) == T.TextAnchor(
+        text=concat(plain("See"), plain(" "), T.TextSuperscript(text=plain("1"))), name="note-1"
+    )
+
+    both = types.RichText("x", enums.RichTextStyle.MARKED, anchor="a")
+    assert await parse_rich_text(client, both) == T.TextAnchor(text=T.TextMarked(text=plain("x")), name="a")
+
+
+@pytest.mark.asyncio
+async def test_text_with_its_own_parse_mode(client):
+    # A name typed by a user must not format the text around it
+    name = "**Ana** <b>__x__</b>"
+    heading = await write(client, types.RichHeading(types.RichText(f"Hey {name}", parse_mode=enums.ParseMode.DISABLED)))
+    assert heading == T.PageBlockHeading1(text=plain(f"Hey {name}"))
+
+    pieces = ["**Hey** ", types.RichText([name, " "], enums.RichTextStyle.MARKED, parse_mode=enums.ParseMode.DISABLED),
+              "**!**"]
+    assert await parse_rich_text(client, pieces, enums.ParseMode.MARKDOWN) == concat(
+        T.TextBold(text=plain("Hey")), plain(" "), T.TextMarked(text=concat(plain(name), plain(" "))),
+        T.TextBold(text=plain("!"))
+    )
+
+
+@pytest.mark.asyncio
+async def test_inline_query_login_and_disabled_buttons(client):
+    row = await write(client, types.RichButtonRow([
+        types.RichButton("Share", switch_inline_query="cats"),
+        types.RichButton("Share empty", switch_inline_query=""),
+        types.RichButton("Search here", switch_inline_query_current_chat="cats"),
+        types.RichButton("Log in", login_url=types.LoginUrl(url="https://e.com", forward_text="Open",
+                                                            request_write_access=True)),
+        types.RichButton("Off", is_disabled=True),
+    ]))
+
+    assert [button.type for button in row.buttons] == [wire(t) for t in (
+        T.InlineButtonTypeSwitchInline(query="cats"),
+        T.InlineButtonTypeSwitchInline(query=""),
+        T.InlineButtonTypeSwitchInline(query="cats", same_peer=True),
+        T.InputInlineButtonTypeUrlAuth(url="https://e.com", fwd_text="Open", request_write_access=True,
+                                       bot=T.InputUserSelf()),
+        T.InlineButtonTypeDisabled(),
+    )]
+
+    with pytest.raises(ValueError):
+        types.RichButton("x", is_disabled=False)
+
+
+@pytest.mark.asyncio
+async def test_button_inside_a_text(client):
+    button = types.RichButton("**Go**", url="https://e.com", style=enums.ButtonStyle.LINK)
+
+    assert wire(await parse_rich_text(client, button)) == wire(T.TextButton(
+        text=T.TextBold(text=plain("Go")), type=T.InlineButtonTypeUrl(url="https://e.com"),
+        style=T.RichButtonStyle(link=True)
+    ))
+
+
+@pytest.mark.asyncio
+async def test_date_inside_a_text(client):
+    date = datetime.fromtimestamp(1647531900)
+
+    assert wire(await parse_rich_text(client, types.RichDate("tomorrow", date, "wDT"))) == wire(T.TextDate(
+        text=plain("tomorrow"), date=1647531900, day_of_week=True, long_date=True, long_time=True
+    ))
+    assert wire(await parse_rich_text(client, types.RichDate("x", date, "dt"))) == wire(T.TextDate(
+        text=plain("x"), date=1647531900, short_date=True, short_time=True
+    ))
+    assert wire(await parse_rich_text(client, types.RichDate("x", date, "r"))) == wire(T.TextDate(
+        text=plain("x"), date=1647531900, relative=True
+    ))
+    assert wire(await parse_rich_text(client, types.RichDate("x", date))) == wire(T.TextDate(
+        text=plain("x"), date=1647531900
+    ))
+
+    for bad in ("z", "rt", "dD", "Tt"):
+        with pytest.raises(ValueError):
+            types.RichDate("x", date, bad)
+
+
+@pytest.mark.asyncio
+async def test_block_used_as_a_text_is_refused(client):
+    for text in (types.RichDivider(), ["a", types.RichParagraph("b")]):
+        with pytest.raises(TypeError):
+            await parse_rich_text(client, text)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Files of HTML and Markdown messages
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_media_of_html_and_markdown(client):
+    media = {"cat": types.RichPhoto(photo_file_id(1)), "clip": types.RichVideo(video_file_id(2))}
+    files = [T.InputRichFilePhoto(id="cat", photo=input_photo(1)),
+             T.InputRichFileDocument(id="clip", document=input_document(2))]
+
+    html = await types.InputRichMessage(html='<img src="tg://photo?id=cat"/>', media=media).write(client)
+    assert wire(html) == wire(T.InputRichMessageHTML(html='<img src="tg://photo?id=cat"/>', files=files))
+
+    markdown = await types.InputRichMessage(markdown="![](tg://video?id=clip)", media=media).write(client)
+    assert wire(markdown) == wire(T.InputRichMessageMarkdown(markdown="![](tg://video?id=clip)", files=files))
+
+
+@pytest.mark.asyncio
+async def test_media_is_checked(client):
+    with pytest.raises(ValueError):
+        types.InputRichMessage(blocks=[types.RichDivider()], media={"a": types.RichPhoto("x")})
+
+    with pytest.raises(TypeError):
+        await types.InputRichMessage(html="x", media={"a": types.RichDivider()}).write(client)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Drafts and inline messages
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_send_rich_message_draft(client):
+    assert await client.send_rich_message_draft(USER_ID, 5, blocks=[types.RichThinking("Hm")]) is True
+    await client.send_rich_message_draft(USER_ID, 5, markdown="# x", message_thread_id=3, can_stop=True,
+                                         keep_on_stop=True)
+
+    first, second = client.requests
+    assert isinstance(first, raw.functions.messages.SetTyping) and first.top_msg_id is None
+    assert first.peer == T.InputPeerUser(user_id=USER_ID, access_hash=7)
+    assert wire(first.action) == wire(T.InputSendMessageRichMessageDraftAction(
+        random_id=5, rich_message=T.InputRichMessage(blocks=[T.PageBlockThinking(text=plain("Hm"))])))
+    assert second.top_msg_id == 3 and second.action.can_stop is True and second.action.keep_on_stop is True
+    assert second.action.rich_message == T.InputRichMessageMarkdown(markdown="# x")
+
+    with pytest.raises(ValueError):
+        await client.send_rich_message_draft(USER_ID, 0, markdown="x")
+
+
+@pytest.mark.asyncio
+async def test_edit_inline_rich_message(client, monkeypatch):
+    requests = []
+
+    class Session:
+        async def invoke(self, query, **kwargs):
+            requests.append(wire(query))
+            return True
+
+    async def get_session(_, dc_id):
+        assert dc_id == 2
+        return Session()
+
+    monkeypatch.setattr("pyrogram.methods.messages.edit_inline_rich_message.get_session", get_session)
+    message_id = T.InputBotInlineMessageID64(dc_id=2, owner_id=USER_ID, id=9, access_hash=1)
+    packed = utils.pack_inline_message_id(message_id)
+
+    assert await client.edit_inline_rich_message(packed, blocks=[types.RichHeading("New")]) is True
+
+    request, = requests
+    assert isinstance(request, raw.functions.messages.EditInlineBotMessage) and request.id == message_id
+    assert request.message is None
+    assert request.rich_message == wire(T.InputRichMessage(blocks=[T.PageBlockHeading1(text=plain("New"))]))
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # InputRichMessage and the methods
 # ---------------------------------------------------------------------------------------------------------------
 
@@ -585,6 +1040,29 @@ async def test_send_ephemeral_message_with_rich_message(client):
 
     with pytest.raises(ValueError):
         await client.send_ephemeral_message(CHANNEL_ID, USER_ID)
+
+
+@pytest.mark.asyncio
+async def test_sent_photo_can_be_reused_from_the_reply(client, saved_files):
+    """Upload a banner once and reuse its file_id, without raw calls: Hawk Filter Bot's welcome does this."""
+    photo = uploaded_photo(20).photo
+    block = T.PageBlockPhoto(photo_id=20, caption=T.PageCaption(text=T.TextEmpty(), credit=T.TextEmpty()))
+    sent = updates(
+        T.UpdateNewEphemeralMessage(message=ephemeral(rich_message=T.RichMessage(blocks=[block], photos=[photo],
+                                                                                 documents=[]))),
+        users=[raw_user(), raw_user(BOT_ID, bot=True)], chats=[raw_channel()])
+    file = BytesIO(b"jpeg")
+    client.responses = [uploaded_photo(20), sent, sent]
+
+    message = await client.send_ephemeral_message(CHANNEL_ID, USER_ID, rich_message=types.InputRichMessage(
+        blocks=[types.RichPhoto(file)]))
+    file_id = message.rich_message.photos[0].file_id
+
+    await client.send_ephemeral_message(CHANNEL_ID, USER_ID, rich_message=types.InputRichMessage(
+        blocks=[types.RichPhoto(file_id)]))
+
+    assert saved_files == [file] and len(client.requests) == 3
+    assert client.requests[2].rich_message.photos == [input_photo(20)]
 
 
 @pytest.mark.asyncio

@@ -230,7 +230,9 @@ def pyrogram_api():
             start_bot
             delete_chat_history
             send_rich_message
+            send_rich_message_draft
             edit_rich_message
+            edit_inline_rich_message
             get_rich_message
             translate_rich_message
             compose_rich_message_with_ai
@@ -704,12 +706,27 @@ def pyrogram_api():
             RichQuote
             RichDetails
             RichList
+            RichListItem
             RichCode
             RichMath
             RichPhoto
             RichVideo
+            RichAnimation
+            RichAudio
+            RichVoice
+            RichDocument
+            RichCollage
+            RichSlideshow
+            RichTable
+            RichTableCell
+            RichMap
+            RichPullQuote
+            RichAnchor
+            RichThinking
             RichButtonRow
             RichButton
+            RichText
+            RichDate
         """,
         stories="""
         Stories
@@ -777,6 +794,7 @@ def pyrogram_api():
             RequestedChat
             RequestedUser
             LoginUrl
+            SwitchInlineQueryChosenChat
             ForceReply
             CallbackQuery
             GameHighScore

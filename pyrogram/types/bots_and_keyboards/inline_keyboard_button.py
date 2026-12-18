@@ -84,6 +84,9 @@ class InlineKeyboardButton(Object):
 
         style (:obj:`~pyrogram.enums.ButtonStyle`, *optional*):
             Style of the button.
+
+        switch_inline_query_chosen_chat (:obj:`~pyrogram.types.SwitchInlineQueryChosenChat`, *optional*):
+            Like *switch_inline_query*, but the user can only choose from some kinds of chat.
     """
 
     def __init__(
@@ -100,7 +103,8 @@ class InlineKeyboardButton(Object):
         requires_password: Optional[bool] = None,
         copy_text: Optional[str] = None,
         icon_custom_emoji_id: Optional[str] = None,
-        style: "enums.ButtonStyle" = enums.ButtonStyle.DEFAULT
+        style: "enums.ButtonStyle" = enums.ButtonStyle.DEFAULT,
+        switch_inline_query_chosen_chat: Optional["types.SwitchInlineQueryChosenChat"] = None
     ):
         super().__init__()
 
@@ -117,6 +121,7 @@ class InlineKeyboardButton(Object):
         self.copy_text = copy_text
         self.icon_custom_emoji_id = icon_custom_emoji_id
         self.style = style
+        self.switch_inline_query_chosen_chat = switch_inline_query_chosen_chat
 
     @staticmethod
     def read(b: "raw.types.KeyboardInlineButton"):
@@ -184,9 +189,12 @@ class InlineKeyboardButton(Object):
                     icon_custom_emoji_id=icon_custom_emoji_id
                 )
             else:
+                chosen_chat = types.SwitchInlineQueryChosenChat._parse(button_type)
+
                 return InlineKeyboardButton(
                     text=b.text,
-                    switch_inline_query=button_type.query,
+                    switch_inline_query=button_type.query if chosen_chat is None else None,
+                    switch_inline_query_chosen_chat=chosen_chat,
                     style=button_style,
                     icon_custom_emoji_id=icon_custom_emoji_id
                 )
@@ -270,6 +278,13 @@ class InlineKeyboardButton(Object):
                 type=raw.types.InlineButtonTypeSwitchInline(
                     query=self.switch_inline_query
                 ),
+                style=style
+            )
+
+        if self.switch_inline_query_chosen_chat is not None:
+            return raw.types.KeyboardInlineButton(
+                text=self.text,
+                type=self.switch_inline_query_chosen_chat.write(),
                 style=style
             )
 
