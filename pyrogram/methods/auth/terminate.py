@@ -59,6 +59,14 @@ class Terminate:
         await self.storage.save()
         await self.dispatcher.stop()
 
+        self.idle_sessions_event.set()
+
+        if self.idle_sessions_task is not None:
+            await self.idle_sessions_task
+
+        self.idle_sessions_event.clear()
+        self.idle_sessions_task = None
+
         for media_session in self.media_sessions.values():
             await media_session.stop()
 

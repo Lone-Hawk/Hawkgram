@@ -52,4 +52,7 @@ class Initialize:
 
         self.updates_watchdog_task = asyncio.create_task(self.updates_watchdog())
 
+        if self.media_session_idle_timeout is not None:
+            self.idle_sessions_task = asyncio.create_task(self.close_idle_media_sessions())
+
         self.is_initialized = True

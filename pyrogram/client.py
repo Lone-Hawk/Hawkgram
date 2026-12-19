@@ -226,7 +226,8 @@ class Client(Methods):
         upload_connections (``int``, *optional*):
             Number of connections a big upload (over 10 MB) is sent over. Each connection carries two parts at a time
             and tops out at a few MiB/s, so more of them make uploads faster, especially far from the account's
-            datacenter. They are opened by the first big upload and kept until the client stops.
+            datacenter. They are opened by the first big upload and kept for the next ones (see
+            *media_session_idle_timeout*).
             A value that is too high may result in flood waits or dropped connections.
             Defaults to None: 8 for bots, 12 for users and 14 for premium users.
 
@@ -237,6 +238,11 @@ class Client(Methods):
             with at most 64 MiB of chunks fetched ahead (shared by all of them). A chunk that fails, or is shorter than
             the file's size says, fails the download.
             Defaults to None: 5, or 6 for premium users.
+
+        media_session_idle_timeout (``float``, *optional*):
+            Close connections for uploads and downloads that haven't been used for this many seconds. The next transfer
+            opens them again, without a new login. Pass None to keep them open until the client stops.
+            Defaults to 600 (10 minutes).
     """
 
     APP_VERSION = f"Hawkgram {__version__}"
@@ -260,6 +266,9 @@ class Client(Methods):
     MAX_CONCURRENT_TRANSMISSIONS = 1
     UPLOAD_CONNECTIONS = None
     DOWNLOAD_CONNECTIONS = None
+    MEDIA_SESSION_IDLE_TIMEOUT = 10 * 60
+    # Idle media sessions are looked for every this many seconds, or more often for a shorter timeout
+    MEDIA_SESSION_CHECK_INTERVAL = 60
 
     # Requests per second for the parts of uploads (512 KiB each) and the chunks of downloads (1 MiB each) of bots
     # and users without premium; premium users are not paced. After a flood wait the rate is halved, then it grows
@@ -314,7 +323,8 @@ class Client(Methods):
         max_business_user_connection_cache_size: int = MAX_CACHE_SIZE,
         progress_interval: Optional[float] = None,
         upload_connections: Optional[int] = UPLOAD_CONNECTIONS,
-        download_connections: Optional[int] = DOWNLOAD_CONNECTIONS
+        download_connections: Optional[int] = DOWNLOAD_CONNECTIONS,
+        media_session_idle_timeout: Optional[float] = MEDIA_SESSION_IDLE_TIMEOUT
     ):
         super().__init__()
 
@@ -357,6 +367,10 @@ class Client(Methods):
             if value is not None and value < 1:
                 raise ValueError(f"{parameter} must be None or at least 1")
 
+        if media_session_idle_timeout is not None and media_session_idle_timeout <= 0:
+            raise ValueError("media_session_idle_timeout must be None or more than 0")
+
+        self.media_session_idle_timeout = media_session_idle_timeout
         self.upload_connections = upload_connections
         self.download_connections = download_connections
         self.client_platform = client_platform
@@ -397,6 +411,8 @@ class Client(Methods):
 
         self.media_sessions = {}
         self.media_sessions_lock = asyncio.Lock()
+        self.idle_sessions_task = None
+        self.idle_sessions_event = asyncio.Event()
 
         self.save_file_semaphore = asyncio.Semaphore(self.max_concurrent_transmissions)
         self.get_file_semaphore = asyncio.Semaphore(self.max_concurrent_transmissions)
@@ -464,6 +480,33 @@ class Client(Methods):
                     await self.invoke(raw.functions.updates.GetState())
                 except Exception as e:
                     log.warning("Updates watchdog couldn't wake up the updates: %s", str(e) or repr(e))
+
+    async def close_idle_media_sessions(self):
+        """Close the connections of media sessions that aren't used any more.
+
+        A big upload opens up to 14 of them, and a download from another DC a few more. They used to stay open, with a
+        ping every few seconds each, until the client stopped.
+        """
+        timeout = self.media_session_idle_timeout
+
+        while True:
+            try:
+                await asyncio.wait_for(
+                    self.idle_sessions_event.wait(), min(timeout, self.MEDIA_SESSION_CHECK_INTERVAL)
+                )
+            except asyncio.TimeoutError:
+                pass
+            else:
+                break
+
+            for session in list(self.media_sessions.values()):
+                if not session.is_idle(timeout):
+                    continue
+
+                try:
+                    await session.suspend()
+                except Exception as e:
+                    log.exception("Unable to close an idle media session: %s", e)
 
     async def _wait_for_update_login_token(self):
         """

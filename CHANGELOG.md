@@ -37,6 +37,10 @@ What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrof
 - **Fewer reconnects, and fewer messages sent twice by Telegram.** Hawkgram closed the connection when Telegram sent it a
   message again, kept using an expired session salt while idle, and didn't confirm the last few messages it got, so
   Telegram kept sending them.
+- **Connections for uploads and downloads are closed when they aren't used.** A big upload opens up to 14 of them, and
+  they stayed open until the client stopped. They are now closed after 10 minutes without use, and the next transfer
+  opens them again without a new login. Change the time with `Client(media_session_idle_timeout=...)`, in seconds, or
+  pass `None` to keep them open.
 - **Requests wait longer when Telegram's servers have errors.** All retries were over after about 5 seconds. The waits now
   grow from half a second to 4 seconds, so a request can survive about half a minute of errors.
 - **Media is never sent again after it was sent.** If Telegram's answer didn't have the sent message, `send_photo` and

@@ -22,6 +22,7 @@ import asyncio
 import bisect
 import logging
 import os
+import time
 from hashlib import sha1
 from io import BytesIO
 from typing import Optional
@@ -131,6 +132,11 @@ class Session:
         self.restart_task = None
         self.lost_requests_task = None
 
+        # A suspended session has no connection until the next request
+        self.is_suspended = False
+        self.suspend_task = None
+        self.last_used = time.monotonic()
+
         self.loop = asyncio.get_event_loop()
 
     async def start(self):
@@ -220,7 +226,35 @@ class Session:
 
         log.info("Session started")
 
+    def is_idle(self, seconds: float) -> bool:
+        """Whether the session is connected, but hasn't been used for this long"""
+        return (
+            self.is_started.is_set()
+            and not self.is_stopped
+            and not self.results
+            and time.monotonic() - self.last_used >= seconds
+        )
+
+    async def suspend(self):
+        """Close the connection until the next request, which opens it again (see resume).
+
+        The session stays usable for whoever holds it, e.g. a download that is read slowly, and keeps its login.
+        """
+        self.is_suspended = True
+        self.is_stopped = True
+        self.suspend_task = self.loop.create_task(self._stop())
+
+        await asyncio.wait([self.suspend_task])
+        # Raises the error that kept it from closing, if any
+        self.suspend_task.result()
+
+    def resume(self):
+        self.is_suspended = False
+        self.is_stopped = False
+        self.start_restart()
+
     async def stop(self):
+        self.is_suspended = False
         self.is_stopped = True
 
         # Reconnecting would leave a new connection open behind a stopped session. (The disconnect handler runs while
@@ -285,6 +319,10 @@ class Session:
 
     async def _restart(self):
         try:
+            # A request can come while the connection is still being closed
+            if self.suspend_task is not None:
+                await asyncio.wait([self.suspend_task])
+
             await self._stop()
 
             # The disconnect handler may have stopped the client
@@ -647,6 +685,11 @@ class Session:
         query_name = ".".join(inner_query.QUALNAME.split(".")[1:])
 
         while True:
+            self.last_used = time.monotonic()
+
+            if self.is_suspended:
+                self.resume()
+
             try:
                 await asyncio.wait_for(self.is_started.wait(), self.WAIT_TIMEOUT)
             except asyncio.TimeoutError:
