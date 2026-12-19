@@ -17,9 +17,14 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
+import struct
+
 import pytest
 
-from pyrogram.file_id import FileId, FileUniqueId, FileType, FileUniqueType
+from pyrogram import Client
+from pyrogram.file_id import (
+    FileId, FileUniqueId, FileType, FileUniqueType, ThumbnailSource, b64_decode, b64_encode, rle_decode, rle_encode
+)
 
 
 def check(file_id: str, expected_file_type: FileType):
@@ -193,3 +198,46 @@ def test_stringify_file_unique_id():
     string = "{'file_unique_type': <FileUniqueType.DOCUMENT: 2>, 'media_id': 5312458109417947140}"
 
     assert str(FileUniqueId.decode(file_unique_id)) == string
+
+
+# Since version 4.32, photos have no volume_id and local_id of their own
+PHOTO_32 = struct.pack("<iiB3sqq", FileType.PHOTO | 1 << 25, 2, 3, b"ref", 11, 22)
+CHAT_PHOTO_32 = struct.pack("<iiqq", FileType.CHAT_PHOTO, 2, 11, 22)
+
+
+def test_current_photo():
+    # The end is the one of every photo in size "x" that the Bot API gives at 4.54
+    file_id = b64_encode(rle_encode(PHOTO_32 + rle_decode(b64_decode("AQADAgADeAADNgQ"))))
+    check(file_id, FileType.PHOTO)
+
+    decoded = FileId.decode(file_id)
+    assert (decoded.major, decoded.minor, decoded.dc_id) == (4, 54, 2)
+    assert (decoded.media_id, decoded.access_hash, decoded.file_reference) == (11, 22, b"ref")
+
+    location = Client._file_location(decoded)
+    assert (location.id, location.access_hash, location.thumb_size) == (11, 22, "x")
+
+
+@pytest.mark.parametrize("source, layout, fields", [
+    (ThumbnailSource.LEGACY, "<q", dict(secret=1)),
+    (ThumbnailSource.CHAT_PHOTO_SMALL, "<qq", dict(chat_id=1, chat_access_hash=2)),
+    (ThumbnailSource.CHAT_PHOTO_BIG, "<qq", dict(chat_id=1, chat_access_hash=2)),
+    (ThumbnailSource.STICKER_SET_THUMBNAIL, "<qq", dict(sticker_set_id=1, sticker_set_access_hash=2)),
+    (5, "<qqi", dict(volume_id=1, secret=2, local_id=3)),
+    (6, "<qqqi", dict(chat_id=1, chat_access_hash=2, volume_id=3, local_id=4)),
+    (7, "<qqqi", dict(chat_id=1, chat_access_hash=2, volume_id=3, local_id=4)),
+    (8, "<qqqi", dict(sticker_set_id=1, sticker_set_access_hash=2, volume_id=3, local_id=4)),
+    (9, "<qqi", dict(sticker_set_id=1, sticker_set_access_hash=2, sticker_set_version=3)),
+])
+def test_current_photos_of_every_source(source, layout, fields):
+    file_id = b64_encode(rle_encode(
+        CHAT_PHOTO_32 + struct.pack("<i", source) + struct.pack(layout, *fields.values()) + bytes([54, 4])
+    ))
+    check(file_id, FileType.CHAT_PHOTO)
+
+    decoded = FileId.decode(file_id)
+    assert decoded.thumbnail_source == source
+    assert {name: getattr(decoded, name) for name in fields} == fields
+
+    if decoded.chat_id:
+        assert Client._file_location(decoded).big is (source in (ThumbnailSource.CHAT_PHOTO_BIG, 7))

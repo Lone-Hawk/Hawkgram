@@ -33,7 +33,7 @@ import pytest_asyncio
 from pyrogram import raw
 from pyrogram.crypto import aes
 from pyrogram.crypto.mtproto import kdf
-from pyrogram.errors import ApiIdInvalid
+from pyrogram.errors import ApiIdInvalid, InternalServerError, ServiceUnavailable
 from pyrogram.raw.core import Message
 from pyrogram.session import Session
 
@@ -55,6 +55,12 @@ class Telegram:
         self.refusal = None
         self.counter = 0
         self.updates = []
+        # What arrived, in order
+        self.requests = []
+        self.received_msg_ids = set()
+        # Requests that get lost on the way, and ones that are carried out but whose answer gets lost
+        self.lose_requests = False
+        self.lose_answers = False
         self.client = SimpleNamespace(
             name="test", connection_factory=self.connection, ipv6=False, alt_port=False, proxy=None,
             protocol_factory=None, disconnect_handler=None, storage=SimpleNamespace(api_id=self.api_id),
@@ -86,6 +92,11 @@ class Telegram:
 
     def answer(self, message):
         query = message.body
+
+        if isinstance(query, T.MsgsStateReq):
+            # 2: not received, 4 + 32: received and carried out
+            states = bytes(36 if i in self.received_msg_ids else 2 for i in query.msg_ids)
+            return T.MsgsStateInfo(req_msg_id=message.msg_id, info=states).write()
 
         if isinstance(query, F.Ping):
             return T.Pong(msg_id=message.msg_id, ping_id=query.ping_id).write()
@@ -136,15 +147,23 @@ class Connection:
         data = BytesIO(aes.ige256_decrypt(payload[24:], key, iv))
         data.read(8)
         self.session_id = data.read(8)
-        answer = self.server.answer(Message.read(data))
+        message = Message.read(data)
 
-        if answer is not None:
+        if self.server.lose_requests:
+            return
+
+        self.server.requests.append(message.body)
+        self.server.received_msg_ids.add(message.msg_id)
+        answer = self.server.answer(message)
+
+        if answer is not None and not self.server.lose_answers:
             self.deliver(answer)
 
-    def deliver(self, body, seq_no=0):
+    def deliver(self, body, seq_no=0, msg_id=None):
         """Send a serialized message to the client, encrypted like Telegram does"""
         auth_key = self.server.auth_key
-        data = bytes(8) + self.session_id + struct.pack("<qii", self.server.msg_id(), seq_no, len(body)) + body
+        msg_id = msg_id or self.server.msg_id()
+        data = bytes(8) + self.session_id + struct.pack("<qii", msg_id, seq_no, len(body)) + body
         data += os.urandom(-(len(data) + 12) % 16 + 12)
         msg_key = sha256(auth_key[96:128] + data).digest()[8:24]
         key, iv = kdf(auth_key, msg_key, False)
@@ -376,3 +395,208 @@ async def test_an_unknown_message_on_its_own_does_not_cut_the_connection(telegra
     assert telegram.updates == []
     assert len(session.pending_acks) == 1
     assert isinstance(await session.send(F.Ping(ping_id=5), timeout=1), T.Pong)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Requests that were waiting for their answer when the connection was lost
+# ---------------------------------------------------------------------------------------------------------------
+
+async def ask_and_lose_the_connection(telegram, session):
+    """Send a request whose connection is lost before its answer comes; returns the task waiting for the answer"""
+    request = asyncio.create_task(session.invoke(F.Ping(ping_id=5), timeout=3))
+    await asyncio.sleep(0.05)
+    telegram.lose_requests = telegram.lose_answers = False
+    telegram.connections[0].drop()
+
+    return request
+
+
+def pings(telegram):
+    return [query for query in telegram.requests if isinstance(query, F.Ping) and query.ping_id == 5]
+
+
+@pytest.mark.asyncio
+async def test_a_request_that_never_arrived_is_sent_again_after_reconnecting(telegram):
+    session = telegram.session()
+    await session.start()
+    telegram.lose_requests = True
+
+    request = await ask_and_lose_the_connection(telegram, session)
+
+    # It used to wait for an answer until its timeout, 15 seconds by default
+    assert isinstance(await asyncio.wait_for(request, 1.5), T.Pong)
+    assert len(pings(telegram)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_request_that_arrived_is_not_carried_out_twice(telegram):
+    session = telegram.session()
+    await session.start()
+    telegram.lose_answers = True
+
+    request = await ask_and_lose_the_connection(telegram, session)
+    await asyncio.sleep(1)
+    assert len(pings(telegram)) == 1 and not request.done()
+
+    # Telegram sends an answer again until it is acknowledged
+    (msg_id,) = session.results
+    telegram.connections[-1].deliver(T.Pong(msg_id=msg_id, ping_id=5).write())
+    assert isinstance(await asyncio.wait_for(request, 1), T.Pong)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Messages about messages
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message", [
+    T.BadServerSalt(bad_msg_id=4, bad_msg_seqno=0, error_code=48, new_server_salt=777),
+    T.NewSessionCreated(first_msg_id=4, unique_id=1, server_salt=777),
+], ids=["rejected-ping", "new-session"])
+async def test_a_new_salt_is_used_without_a_request_waiting_for_it(telegram, message):
+    session = telegram.session()
+    await session.start()
+
+    # Nothing waits for the answer to a ping. Its new salt was ignored, so every ping after it was rejected as well
+    telegram.connections[0].deliver(message.write())
+    await asyncio.sleep(0.05)
+
+    assert session.salt == 777
+
+
+@pytest.mark.asyncio
+async def test_a_message_received_again_is_acknowledged_and_ignored(telegram):
+    session = telegram.session()
+    await session.start()
+    (connection,) = telegram.connections
+    msg_id = telegram.msg_id()
+
+    connection.deliver(T.UpdatesTooLong().write(), seq_no=1, msg_id=msg_id)
+    await asyncio.sleep(0.05)
+    session.pending_acks.clear()  # Acknowledged, but Telegram had already sent it again
+    connection.deliver(T.UpdatesTooLong().write(), seq_no=1, msg_id=msg_id)
+    await asyncio.sleep(0.05)
+
+    # It used to close the connection
+    assert telegram.connections == [connection] and connection.is_open
+    assert len(telegram.updates) == 1
+    assert session.pending_acks == {msg_id}
+
+
+@pytest.mark.asyncio
+async def test_a_message_received_again_after_reconnecting_is_ignored(telegram):
+    session = telegram.session()
+    await session.start()
+    msg_id = telegram.msg_id()
+    telegram.connections[0].deliver(T.UpdatesTooLong().write(), seq_no=1, msg_id=msg_id)
+    await asyncio.sleep(0.05)
+    session.pending_acks.clear()
+
+    await session.restart()
+    telegram.connections[1].deliver(T.UpdatesTooLong().write(), seq_no=1, msg_id=msg_id)
+    await asyncio.sleep(0.05)
+
+    assert len(telegram.connections) == 2 and len(telegram.open) == 1
+    assert len(telegram.updates) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_message_older_than_the_others_but_new_is_handled(telegram):
+    session = telegram.session()
+    older = telegram.msg_id()
+    await session.start()
+    (connection,) = telegram.connections
+
+    # E.g. an update from before the connection was lost, sent again after the first answers on the new one
+    connection.deliver(T.UpdatesTooLong().write(), seq_no=1, msg_id=older)
+    await asyncio.sleep(0.05)
+
+    assert telegram.connections == [connection] and connection.is_open
+    assert len(telegram.updates) == 1
+
+
+@pytest.mark.asyncio
+async def test_messages_too_old_to_remember_are_ignored(telegram, monkeypatch):
+    monkeypatch.setattr(Session, "STORED_MSG_IDS_MAX_SIZE", 10)
+    session = telegram.session()
+    await session.start()
+    (connection,) = telegram.connections
+    old = telegram.msg_id()
+    connection.deliver(T.UpdatesTooLong().write(), msg_id=old)
+
+    for _ in range(20):
+        connection.deliver(T.UpdatesTooLong().write())
+
+    await asyncio.sleep(0.1)
+    # Whether it was received before can't be known any more: a replayed message must not be handled
+    connection.deliver(T.UpdatesTooLong().write(), msg_id=old)
+    await asyncio.sleep(0.05)
+
+    assert len(telegram.updates) == 21
+    assert len(session.stored_msg_ids) <= 11 and connection.is_open
+
+
+@pytest.mark.asyncio
+async def test_a_few_messages_are_acknowledged_too(telegram, monkeypatch):
+    monkeypatch.setattr(Session, "PING_INTERVAL", 0.05)
+    session = telegram.session()
+    await session.start()
+    msg_ids = [telegram.msg_id() for _ in range(3)]
+
+    for msg_id in msg_ids:
+        telegram.connections[0].deliver(T.UpdatesTooLong().write(), seq_no=1, msg_id=msg_id)
+
+    await asyncio.sleep(0.3)
+
+    # Below 10 they were never acknowledged, and Telegram sent them again and again
+    acks = [query for query in telegram.requests if isinstance(query, T.MsgsAck)]
+    assert [sorted(ack.msg_ids) for ack in acks] == [msg_ids]
+    assert not session.pending_acks
+
+
+@pytest.mark.asyncio
+async def test_messages_that_arrive_while_others_are_acknowledged_are_not_forgotten(telegram):
+    session = telegram.session()
+    await session.start()
+    (connection,) = telegram.connections
+    session.pending_acks.add(1)
+    send = connection.send
+
+    async def send_while_a_message_arrives(payload):
+        session.pending_acks.add(5)
+        await send(payload)
+
+    connection.send = send_while_a_message_arrives
+    await session.send_acks()
+
+    assert [query.msg_ids for query in telegram.requests if isinstance(query, T.MsgsAck)] == [[1]]
+    assert session.pending_acks == {5}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Errors of Telegram's servers
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [InternalServerError(), ServiceUnavailable()], ids=["500", "503"])
+async def test_requests_wait_longer_each_time_telegrams_servers_fail(telegram, monkeypatch, error):
+    session = telegram.session()
+    session.is_started.set()
+    delays = []
+    sleep = asyncio.sleep
+
+    async def fake_sleep(delay):
+        delays.append(delay)
+        await sleep(0)
+
+    async def send(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr("pyrogram.session.session.asyncio.sleep", fake_sleep)
+    session.send = send
+
+    with pytest.raises(type(error)):
+        await session.invoke(F.Ping(ping_id=1), retries=6)
+
+    # All ten retries used to be over after five seconds
+    assert delays == [0.5, 1, 2, 4, 4, 4]

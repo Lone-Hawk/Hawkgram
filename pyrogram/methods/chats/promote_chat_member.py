@@ -21,7 +21,7 @@
 from typing import Union, Optional
 
 import pyrogram
-from pyrogram import raw, types, errors
+from pyrogram import errors, raw, types, utils
 
 
 class PromoteChatMember:
@@ -32,7 +32,7 @@ class PromoteChatMember:
             privileges: "types.ChatPrivileges" = None,
             title: Optional[str] = None,
     ) -> bool:
-        """Promote or demote a user in a supergroup or a channel.
+        """Promote or demote a user in a group, a supergroup or a channel.
 
         You must be an administrator in the chat for this to work and must have the appropriate admin rights.
         Pass False for all boolean parameters to demote a user.
@@ -51,11 +51,13 @@ class PromoteChatMember:
 
             privileges (:obj:`~pyrogram.types.ChatPrivileges`, *optional*):
                 New user privileges.
+                Basic groups don't have single privileges: there, any privilege makes the user an administrator.
 
             title: (``str``, *optional*):
                 A custom title that will be shown to all members instead of "Owner" or "Admin".
                 Pass None or "" (empty string) will keep the current title.
                 If you want to delete the custom title, use :meth:`~pyrogram.Client.set_administrator_title()` method.
+                Supergroups and channels only.
 
         Returns:
             ``bool``: True on success.
@@ -72,6 +74,17 @@ class PromoteChatMember:
         # See Chat.promote_member for the reason of this (instead of setting types.ChatPrivileges() as default arg).
         if privileges is None:
             privileges = types.ChatPrivileges()
+
+        if isinstance(chat_id, raw.types.InputPeerChat):
+            await self.invoke(
+                raw.functions.messages.EditChatAdmin(
+                    chat_id=chat_id.chat_id,
+                    user_id=utils.get_input_user(user_id),
+                    is_admin=any(value for name, value in vars(privileges).items() if name.startswith("can_"))
+                )
+            )
+
+            return True
 
         try:
             raw_chat_member = (await self.invoke(

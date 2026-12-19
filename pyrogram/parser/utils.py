@@ -19,6 +19,7 @@
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
 import re
+from copy import copy
 from struct import unpack
 
 # SMP = Supplementary Multilingual Plane: https://en.wikipedia.org/wiki/Plane_(Unicode)#Overview
@@ -42,15 +43,38 @@ def remove_surrogates(text):
 def replace_once(source: str, old: str, new: str, start: int):
     return source[:start] + source[start:].replace(old, new, 1)
 
-def within_surrogate(text, index, *, length=None):
-    """
-    `True` if ``index`` is within a surrogate (before and after it, not at!).
-    """
-    if length is None:
-        length = len(text)
 
+def within_surrogate(text: str, index: int) -> bool:
+    """Whether *index* is in the middle of a surrogate pair, i.e. of a character like an emoji"""
     return (
-            1 < index < len(text) and  # in bounds
-            '\ud800' <= text[index - 1] <= '\udbff' and  # previous is
-            '\ud800' <= text[index] <= '\udfff'  # current is
+        0 < index < len(text)
+        and "\ud800" <= text[index - 1] <= "\udbff"
+        and "\udc00" <= text[index] <= "\udfff"
     )
+
+
+def keep_characters_whole(text: str, entities: list) -> list:
+    """Widen the entities that start or end in the middle of a character, which can't be split to add markup there.
+
+    Takes a text from :func:`add_surrogates`. The given entities aren't changed.
+    """
+    whole = []
+
+    for entity in entities or []:
+        start = entity.offset
+        end = start + entity.length
+
+        if within_surrogate(text, start):
+            start -= 1
+
+        if within_surrogate(text, end):
+            end += 1
+
+        if (start, end) != (entity.offset, entity.offset + entity.length):
+            entity = copy(entity)
+            entity.offset, entity.length = start, end - start
+
+        whole.append(entity)
+
+    # The outer ones first. One that was widened may now be inside another, or around it
+    return sorted(whole, key=lambda e: (e.offset, -e.length))

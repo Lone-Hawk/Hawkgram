@@ -227,3 +227,19 @@ def test_html_edge_tag_stripping_is_linear():
         HTML.strip_around_edge_tags(text)
 
         assert time.perf_counter() - start < 0.5
+
+
+@pytest.mark.parametrize("text, spans, expected", [
+    ("\U0001F600 hi", [("BOLD", 0, 1)], '<b>\U0001f600</b> hi'),
+    ("a \U0001F600 b", [("BOLD", 2, 1)], 'a <b>\U0001f600</b> b'),
+    ("a \U0001F600 b", [("BOLD", 3, 1)], 'a <b>\U0001f600</b> b'),
+    ("\U0001F600 hi", [("BOLD", 0, 1), ("ITALIC", 1, 4)], '<i><b>\U0001f600</b> hi</i>'),
+], ids=["at-the-start", "first-half", "second-half", "nested"])
+def test_html_unparse_entity_that_splits_an_emoji(text, spans, expected):
+    # An emoji counts as two in Telegram's offsets. UnicodeDecodeError: reading such a message's text as HTML failed
+    kinds = pyrogram.enums.MessageEntityType
+    entities = [pyrogram.types.MessageEntity(type=kinds[kind], offset=offset, length=length)
+                for kind, offset, length in spans]
+
+    assert HTML.unparse(text, entities) == expected
+    assert [(e.offset, e.length) for e in entities] == [span[1:] for span in spans]

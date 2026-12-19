@@ -47,6 +47,8 @@ class Result:
     def __init__(self):
         self.value = None
         self.event = asyncio.Event()
+        # The connection the request was sent over, None until then
+        self.connection = None
 
 
 class Session:
@@ -58,6 +60,8 @@ class Session:
     PING_INTERVAL = 5
     # Seconds to wait before connecting again double with each attempt, up to this many
     MAX_RETRY_DELAY = 15
+    # The same for requests that Telegram's servers fail to answer. Shorter, because someone waits for the answer
+    MAX_SERVER_ERROR_DELAY = 4
     STORED_MSG_IDS_MAX_SIZE = 500
 
     TRANSPORT_ERRORS = {
@@ -105,7 +109,10 @@ class Session:
 
         self.results = {}
 
+        # The msg_ids received last, in order, and the highest one dropped from them. Kept for the session's lifetime:
+        # after reconnecting, Telegram sends messages again that weren't acknowledged
         self.stored_msg_ids = []
+        self.dropped_msg_id = 0
 
         self.ping_task = None
         self.ping_task_event = asyncio.Event()
@@ -122,6 +129,7 @@ class Session:
         # Set by stop(): a lost connection is then not replaced any more
         self.is_stopped = False
         self.restart_task = None
+        self.lost_requests_task = None
 
         self.loop = asyncio.get_event_loop()
 
@@ -221,12 +229,13 @@ class Session:
             self.restart_task.cancel()
             await asyncio.wait([self.restart_task])
 
+        if self.lost_requests_task is not None:
+            self.lost_requests_task.cancel()
+
         await self._stop()
 
     async def _stop(self):
         self.is_started.clear()
-
-        self.stored_msg_ids.clear()
 
         self.ping_task_event.set()
 
@@ -281,9 +290,43 @@ class Session:
             # The disconnect handler may have stopped the client
             if not self.is_stopped:
                 await self._start(is_restart=True)
+                # In a task of its own: the connection may be lost again before the answer comes
+                self.lost_requests_task = self.loop.create_task(self.resend_lost_requests())
         except Exception as e:
             log.error("[%s] Unable to reconnect: %s", self.client.name, str(e) or repr(e))
             raise
+
+    async def resend_lost_requests(self):
+        """Have the requests sent again that were lost with the last connection.
+
+        They used to wait for an answer until their timeout. Telegram is asked which ones it never received: the others
+        may have been carried out, and it sends their answers again by itself.
+        https://core.telegram.org/mtproto/service_messages_about_messages#request-for-message-status-information
+        """
+        msg_ids = [
+            msg_id for msg_id, result in self.results.items()
+            if result.value is None and result.connection not in (None, self.connection)
+        ]
+
+        if not msg_ids:
+            return
+
+        try:
+            answer = await self.send(raw.types.MsgsStateReq(msg_ids=msg_ids))
+        except (OSError, RPCError, BadMsgNotification) as e:
+            log.info("[%s] Unable to ask which requests were lost: %s", self.client.name, str(e) or repr(e))
+            return
+
+        if not isinstance(answer, raw.types.MsgsStateInfo):
+            return
+
+        for msg_id, state in zip(msg_ids, answer.info):
+            result = self.results.get(msg_id)
+
+            # The lowest three bits: 2 and 3 mean that it was certainly not received
+            if state & 7 in (2, 3) and result is not None and result.value is None:
+                result.value = ConnectionError("The connection was lost before the request arrived")
+                result.event.set()
 
     async def handle_packet(self, packet):
         # recv_worker starts a task for each packet, and tasks start in the order they were created: the turn is taken
@@ -350,17 +393,21 @@ class Session:
                 else:
                     self.pending_acks.add(msg.msg_id)
 
+            if len(self.stored_msg_ids) > Session.STORED_MSG_IDS_MAX_SIZE:
+                count = Session.STORED_MSG_IDS_MAX_SIZE // 2
+                self.dropped_msg_id = self.stored_msg_ids[count - 1]
+                del self.stored_msg_ids[:count]
+
+            # A message received before, or one too old to tell, must not be handled (again). It isn't a reason to close
+            # the connection, as was done before: Telegram sends messages again until it gets their acknowledgement.
+            # Its msg_id is in pending_acks by now, so this one is acknowledged too
+            index = bisect.bisect_left(self.stored_msg_ids, msg.msg_id)
+
+            if msg.msg_id <= self.dropped_msg_id or self.stored_msg_ids[index:index + 1] == [msg.msg_id]:
+                log.debug("Ignoring a message that was received before (msg_id %s)", msg.msg_id)
+                continue
+
             try:
-                if len(self.stored_msg_ids) > Session.STORED_MSG_IDS_MAX_SIZE:
-                    del self.stored_msg_ids[:Session.STORED_MSG_IDS_MAX_SIZE // 2]
-
-                if self.stored_msg_ids:
-                    if msg.msg_id < self.stored_msg_ids[0]:
-                        raise SecurityCheckMismatch("The msg_id is lower than all the stored values")
-
-                    if msg.msg_id in self.stored_msg_ids:
-                        raise SecurityCheckMismatch("The msg_id is equal to any of the stored values")
-
                 # The time window applies to every message, including the first one after (re)connecting
                 # https://core.telegram.org/mtproto/security_guidelines#checking-msg-id
                 time_diff = MsgId.seconds_from_now(msg.msg_id)
@@ -383,7 +430,13 @@ class Session:
                 self.pending_acks.add(msg.body.answer_msg_id)
                 continue
 
+            # Taken here and not only by a request that waits for its answer: nothing waits for the answers to pings and
+            # acks, which were all rejected from the moment the salt expired until the next request
+            if isinstance(msg.body, raw.types.BadServerSalt):
+                self.salt = msg.body.new_server_salt
+
             if isinstance(msg.body, raw.types.NewSessionCreated):
+                self.salt = msg.body.server_salt
                 continue
 
             if isinstance(msg.body, UnknownObject):
@@ -404,14 +457,21 @@ class Session:
         turn.done()
 
         if len(self.pending_acks) >= self.ACKS_THRESHOLD:
-            log.debug("Sending %s acks", len(self.pending_acks))
-
             try:
-                await self.send(raw.types.MsgsAck(msg_ids=list(self.pending_acks)), False)
+                await self.send_acks()
             except OSError:
                 pass
-            else:
-                self.pending_acks.clear()
+
+    async def send_acks(self):
+        if not self.pending_acks:
+            return
+
+        # More can be added while these are sent
+        msg_ids = list(self.pending_acks)
+        log.debug("Sending %s acks", len(msg_ids))
+
+        await self.send(raw.types.MsgsAck(msg_ids=msg_ids), False)
+        self.pending_acks.difference_update(msg_ids)
 
     @staticmethod
     def answered_msg_id(body) -> Optional[int]:
@@ -419,7 +479,7 @@ class Session:
         if isinstance(body, (raw.types.BadMsgNotification, raw.types.BadServerSalt)):
             return body.bad_msg_id
 
-        if isinstance(body, (FutureSalts, raw.types.RpcResult)):
+        if isinstance(body, (FutureSalts, raw.types.RpcResult, raw.types.MsgsStateInfo)):
             return body.req_msg_id
 
         if isinstance(body, raw.types.Pong):
@@ -444,6 +504,8 @@ class Session:
                         ping_id=0, disconnect_delay=self.WAIT_TIMEOUT + 10
                     ), False
                 )
+                # Those that don't reach ACKS_THRESHOLD: Telegram sends the messages again until they are acknowledged
+                await self.send_acks()
             except OSError:
                 self.start_restart()
                 break
@@ -486,8 +548,10 @@ class Session:
         message = self.msg_factory(data)
         msg_id = message.msg_id
 
+        response = Result()
+
         if wait_response:
-            self.results[msg_id] = Result()
+            self.results[msg_id] = response
 
         # Only the type is logged: requests can carry bot tokens, login codes and password proofs
         log.debug("Sent: %s (msg_id %s)", type(data).__name__, msg_id)
@@ -508,11 +572,15 @@ class Session:
 
             await turn.wait()
 
+            connection = self.connection
+
             try:
-                await self.connection.send(payload)
+                await connection.send(payload)
             except OSError as e:
                 self.results.pop(msg_id, None)
                 raise e
+
+            response.connection = connection
         except asyncio.CancelledError:
             # A cancelled request (e.g. a part of a failed transfer, whose other parts are cancelled) leaves nothing
             # waiting for its answer behind
@@ -534,6 +602,9 @@ class Session:
 
             if result is None:
                 raise TimeoutError("Request timed out")
+
+            if isinstance(result, Exception):
+                raise result
 
             if isinstance(result, raw.types.RpcError):
                 if isinstance(data, (raw.functions.InvokeWithoutUpdates, raw.functions.InvokeWithTakeout)):
@@ -563,12 +634,8 @@ class Session:
         timeout: float = WAIT_TIMEOUT,
         sleep_threshold: float = SLEEP_THRESHOLD
     ):
-        try:
-            await asyncio.wait_for(self.is_started.wait(), self.WAIT_TIMEOUT)
-        except asyncio.TimeoutError:
-            pass
-
         inner_query = query
+        server_errors = 0
 
         while isinstance(inner_query, (
             raw.functions.InvokeWithoutUpdates,
@@ -580,6 +647,11 @@ class Session:
         query_name = ".".join(inner_query.QUALNAME.split(".")[1:])
 
         while True:
+            try:
+                await asyncio.wait_for(self.is_started.wait(), self.WAIT_TIMEOUT)
+            except asyncio.TimeoutError:
+                pass
+
             try:
                 return await self.send(query, timeout=timeout)
             except (FloodWait, FloodPremiumWait) as e:
@@ -614,7 +686,12 @@ class Session:
                     query_name, str(e) or repr(e)
                 )
 
-                await asyncio.sleep(0.5)
+                retries -= 1
+                delay = 0.5
 
-                # The caller's sleep_threshold applies to the retries too, not only to the first attempt
-                return await self.invoke(query, retries - 1, timeout, sleep_threshold)
+                # Telegram's servers need a moment to recover: all retries used to be over within a few seconds
+                if isinstance(e, (InternalServerError, ServiceUnavailable)):
+                    delay = min(0.5 * 2 ** server_errors, self.MAX_SERVER_ERROR_DELAY)
+                    server_errors += 1
+
+                await asyncio.sleep(delay)

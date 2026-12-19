@@ -267,8 +267,7 @@ class HTML:
 
         entities_offsets = []
 
-        # probably useless because entities are already sorted by telegram
-        entities = sorted(entities or [], key=lambda e: (e.offset, -e.length))
+        entities = utils.keep_characters_whole(text, entities)
 
         # main loop for first-level entities
         i = 0

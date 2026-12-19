@@ -29,6 +29,7 @@ import pytest_asyncio
 
 import pyrogram
 from pyrogram import errors, raw, types, utils
+from pyrogram.file_id import FileId, FileType, ThumbnailSource
 from pyrogram.raw.core.primitives import Long
 from pyrogram.session.internals import MsgId
 from .test_layer_229 import FakeClient, USER_ID, BOT_ID, CHANNEL_ID, CHANNEL_RAW_ID, raw_user, updates
@@ -1017,3 +1018,94 @@ async def test_resolve_peer_needs_a_started_client():
 
     with pytest.raises(ConnectionError):
         await client.resolve_peer("me")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Media is sent once
+# ---------------------------------------------------------------------------------------------------------------
+
+MEDIA = {
+    "animation": FileType.ANIMATION, "audio": FileType.AUDIO, "document": FileType.DOCUMENT, "photo": FileType.PHOTO,
+    "sticker": FileType.STICKER, "video": FileType.VIDEO, "video_note": FileType.VIDEO_NOTE, "voice": FileType.VOICE,
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", MEDIA)
+async def test_media_is_sent_once_whatever_telegram_answers(client, kind):
+    photo = dict(volume_id=0, local_id=0, thumbnail_source=ThumbnailSource.THUMBNAIL, thumbnail_size="x",
+                 thumbnail_file_type=FileType.PHOTO) if kind == "photo" else {}
+    file_id = FileId(file_type=MEDIA[kind], dc_id=2, media_id=1, access_hash=1, file_reference=b"r", **photo).encode()
+    # An answer without the message. The request was sent again until one had it
+    client.responses = [updates(T.UpdateMessageID(id=5, random_id=1)), RuntimeError("sent again")]
+
+    assert await getattr(client, f"send_{kind}")(USER_ID, file_id) is None
+    assert [type(r) for r in client.requests] == [raw.functions.messages.SendMedia]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# get_dialogs: chats whose last message isn't available
+# ---------------------------------------------------------------------------------------------------------------
+
+def dialog(user_id, top_message):
+    return T.Dialog(
+        peer=T.PeerUser(user_id=user_id), top_message=top_message, read_inbox_max_id=0, read_outbox_max_id=0,
+        unread_count=0, unread_mentions_count=0, unread_reactions_count=0, unread_poll_votes_count=0,
+        notify_settings=T.PeerNotifySettings()
+    )
+
+
+def dialogs_page(*dialogs, messages):
+    return T.messages.DialogsSlice(
+        count=3, dialogs=list(dialogs), messages=messages, chats=[], users=[raw_user(i) for i in (21, 22, 23)]
+    )
+
+
+async def dialog_ids(client):
+    return [i.chat.id async for i in client.get_dialogs()]
+
+
+@pytest.mark.asyncio
+async def test_get_dialogs_goes_on_after_a_chat_without_its_last_message(client):
+    client.responses = [
+        dialogs_page(dialog(21, 5), dialog(22, 6),
+                     messages=[message(5, T.PeerUser(user_id=21)), T.MessageEmpty(id=6)]),
+        dialogs_page(dialog(22, 6), dialog(23, 7),
+                     messages=[T.MessageEmpty(id=6), message(7, T.PeerUser(user_id=23))]),
+        dialogs_page(messages=[]),
+    ]
+
+    # AttributeError: 'NoneType' object has no attribute 'id'
+    assert await dialog_ids(client) == [21, 22, 23]
+
+    # The next page starts after the last chat whose date is known, so a chat can come up twice
+    first, second, third = client.requests
+    assert (first.offset_id, second.offset_id, third.offset_id) == (0, 5, 7)
+    assert second.offset_peer.user_id == 21 and third.offset_peer.user_id == 23
+
+
+@pytest.mark.asyncio
+async def test_get_dialogs_ends_when_no_last_message_is_available(client):
+    client.responses = [dialogs_page(dialog(21, 5), dialog(22, 6), messages=[])]
+
+    assert await dialog_ids(client) == [21, 22]
+    assert len(client.requests) == 1
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# promote_chat_member in basic groups
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("privileges, is_admin", [
+    (None, True), (types.ChatPrivileges(can_manage_chat=False, can_pin_messages=True), True),
+    (types.ChatPrivileges(can_manage_chat=False), False)
+], ids=["default", "one-privilege", "none"])
+async def test_members_of_basic_groups_can_be_promoted(client, privileges, is_admin):
+    # Basic groups have no single privileges. The request for supergroups and channels was sent, which can't work
+    assert await client.promote_chat_member(-55, USER_ID, privileges) is True
+
+    (request,) = client.requests
+    assert isinstance(request, raw.functions.messages.EditChatAdmin)
+    assert request.chat_id == 55 and request.is_admin is is_admin
+    assert isinstance(request.user_id, T.InputUser) and request.user_id.user_id == USER_ID

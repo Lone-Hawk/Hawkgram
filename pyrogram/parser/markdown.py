@@ -262,6 +262,7 @@ class Markdown:
         }
 
         text = utils.add_surrogates(text)
+        entities = utils.keep_characters_whole(text, entities)
 
         insert_at = []
         for i, entity in enumerate(entities):
@@ -369,14 +370,6 @@ class Markdown:
         insert_at.sort(key=lambda t: (t[0], t[1]))
         while insert_at:
             at, _, what = insert_at.pop()
-
-            # If we are in the middle of a surrogate nudge the position by -1.
-            # Otherwise we would end up with malformed text and fail to encode.
-            # For example of bad input: "Hi \ud83d\ude1c"
-            # https://en.wikipedia.org/wiki/UTF-16#U+010000_to_U+10FFFF
-            while utils.within_surrogate(text, at):
-                at += 1
-
             text = text[:at] + what + text[at:]
 
         return utils.remove_surrogates(text)

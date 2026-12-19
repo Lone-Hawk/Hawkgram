@@ -344,5 +344,8 @@ class SendAnimation:
 
                             return message
 
+                    # It was sent, even if the answer doesn't have the message. The loop is only for missing parts
+                    # of the file: going on with it sent the media again, until an answer had the message
+                    return None
         except StopTransmission:
             return None

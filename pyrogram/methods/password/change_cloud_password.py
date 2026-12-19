@@ -18,6 +18,8 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
+from typing import Optional
+
 import pyrogram
 from pyrogram import raw
 from pyrogram.utils import compute_new_password_hash, compute_password_check, run_sync
@@ -28,7 +30,7 @@ class ChangeCloudPassword:
         self: "pyrogram.Client",
         current_password: str,
         new_password: str,
-        new_hint: str = ""
+        new_hint: Optional[str] = None
     ) -> bool:
         """Change your Two-Step Verification password (Cloud Password) with a new one.
 
@@ -42,7 +44,7 @@ class ChangeCloudPassword:
                 Your new password.
 
             new_hint (``str``, *optional*):
-                A new password hint.
+                A new password hint. By default, the current hint is kept. Pass "" (empty string) to remove it.
 
         Returns:
             ``bool``: True on success.
@@ -75,7 +77,7 @@ class ChangeCloudPassword:
                 new_settings=raw.types.account.PasswordInputSettings(
                     new_algo=r.new_algo,
                     new_password_hash=new_hash,
-                    hint=new_hint
+                    hint=new_hint if new_hint is not None else r.hint or ""
                 )
             )
         )

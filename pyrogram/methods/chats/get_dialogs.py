@@ -56,6 +56,7 @@ class GetDialogs:
         offset_date = 0
         offset_id = 0
         offset_peer = raw.types.InputPeerEmpty()
+        seen = set()
 
         while True:
             r = await self.invoke(
@@ -73,33 +74,39 @@ class GetDialogs:
             chats = {i.id: i for i in r.chats}
 
             messages = {}
+            dates = {}
 
             for message in r.messages:
                 if isinstance(message, raw.types.MessageEmpty):
                     continue
 
                 chat_id = utils.get_peer_id(message.peer_id)
+                dates[chat_id] = message.date
+
                 try:
                     messages[chat_id] = await types.Message._parse(self, message, users, chats)
                 except (ChannelPrivate, PeerIdInvalid):
                     continue
 
             dialogs = []
+            last = None
 
             for dialog in r.dialogs:
                 if not isinstance(dialog, raw.types.Dialog):
                     continue
 
-                dialogs.append(types.Dialog._parse(self, dialog, messages, users, chats))
+                chat_id = utils.get_peer_id(dialog.peer)
+
+                if chat_id in dates:
+                    last = dialog
+
+                # The chats after the last one with a known date come again with the next page
+                if chat_id not in seen:
+                    seen.add(chat_id)
+                    dialogs.append(types.Dialog._parse(self, dialog, messages, users, chats))
 
             if not dialogs:
                 return
-
-            last = dialogs[-1]
-
-            offset_id = last.top_message.id
-            offset_date = utils.datetime_to_timestamp(last.top_message.date)
-            offset_peer = await self.resolve_peer(last.chat.id)
 
             for dialog in dialogs:
                 yield dialog
@@ -108,3 +115,13 @@ class GetDialogs:
 
                 if current >= total:
                     return
+
+            # The next page starts after a chat and the date of its last message. That message may not be available
+            # (e.g. deleted), so this isn't always the last chat of the page
+            if last is None:
+                return
+
+            chat_id = utils.get_peer_id(last.peer)
+            offset_id = last.top_message
+            offset_date = dates[chat_id]
+            offset_peer = await self.resolve_peer(chat_id)

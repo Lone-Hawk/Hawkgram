@@ -772,6 +772,22 @@ async def test_new_password_is_not_set_with_unsafe_parameters(tmp_path, method, 
     assert not any(isinstance(r, raw.functions.account.UpdatePasswordSettings) for r in requests)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arguments, hint", [({}, "old hint"), ({"new_hint": "new"}, "new"), ({"new_hint": ""}, "")],
+                         ids=["kept", "changed", "removed"])
+async def test_changing_the_password_keeps_its_hint(tmp_path, arguments, hint):
+    password = srp_password()
+    password.has_password = True
+    password.hint = "old hint"
+    client, requests = client_answering_password(tmp_path, password)
+
+    # Without a new hint the old one was removed, without a word
+    await client.change_cloud_password("password", "new password", **arguments)
+
+    (update,) = [r for r in requests if isinstance(r, raw.functions.account.UpdatePasswordSettings)]
+    assert update.new_settings.hint == hint
+
+
 PASSWORD_METHODS = {
     "check_password": lambda client: client.check_password("password"),
     "enable_cloud_password": lambda client: client.enable_cloud_password("new password"),

@@ -23,7 +23,7 @@ import logging
 import struct
 from enum import IntEnum
 from io import BytesIO
-from typing import List
+from typing import List, Tuple
 
 from pyrogram.raw.core import Bytes, String
 
@@ -141,6 +141,31 @@ class ThumbnailSource(IntEnum):
     CHAT_PHOTO_SMALL = 2  # DialogPhotoSmall
     CHAT_PHOTO_BIG = 3  # DialogPhotoBig
     STICKER_SET_THUMBNAIL = 4
+    # These came with version 4.32
+    FULL_LEGACY = 5
+    CHAT_PHOTO_SMALL_LEGACY = 6  # DialogPhotoSmallLegacy
+    CHAT_PHOTO_BIG_LEGACY = 7  # DialogPhotoBigLegacy
+    STICKER_SET_THUMBNAIL_LEGACY = 8
+    STICKER_SET_THUMBNAIL_VERSION = 9
+
+
+# The fields that follow each source, and how they are stored
+THUMBNAIL_FIELDS = {
+    ThumbnailSource.LEGACY: (("secret",), "q"),
+    ThumbnailSource.THUMBNAIL: (("thumbnail_file_type", "thumbnail_size"), "ii"),
+    ThumbnailSource.CHAT_PHOTO_SMALL: (("chat_id", "chat_access_hash"), "qq"),
+    ThumbnailSource.CHAT_PHOTO_BIG: (("chat_id", "chat_access_hash"), "qq"),
+    ThumbnailSource.STICKER_SET_THUMBNAIL: (("sticker_set_id", "sticker_set_access_hash"), "qq"),
+    ThumbnailSource.FULL_LEGACY: (("volume_id", "secret", "local_id"), "qqi"),
+    ThumbnailSource.CHAT_PHOTO_SMALL_LEGACY: (("chat_id", "chat_access_hash", "volume_id", "local_id"), "qqqi"),
+    ThumbnailSource.CHAT_PHOTO_BIG_LEGACY: (("chat_id", "chat_access_hash", "volume_id", "local_id"), "qqqi"),
+    ThumbnailSource.STICKER_SET_THUMBNAIL_LEGACY: (
+        ("sticker_set_id", "sticker_set_access_hash", "volume_id", "local_id"), "qqqi"
+    ),
+    ThumbnailSource.STICKER_SET_THUMBNAIL_VERSION: (
+        ("sticker_set_id", "sticker_set_access_hash", "sticker_set_version"), "qqi"
+    ),
+}
 
 
 # Photo-like file ids are longer and contain extra info, the rest are all documents
@@ -157,6 +182,8 @@ FILE_REFERENCE_FLAG = 1 << 25
 class FileId:
     MAJOR = 4
     MINOR = 30
+    # From this version on, only the legacy sources have a volume_id and local_id. The Bot API gives such file_ids
+    MINOR_WITHOUT_VOLUME_ID = 32
 
     def __init__(
         self, *,
@@ -177,7 +204,8 @@ class FileId:
         chat_id: int = None,
         chat_access_hash: int = None,
         sticker_set_id: int = None,
-        sticker_set_access_hash: int = None
+        sticker_set_access_hash: int = None,
+        sticker_set_version: int = None
     ):
         self.major = major
         self.minor = minor
@@ -197,6 +225,17 @@ class FileId:
         self.chat_access_hash = chat_access_hash
         self.sticker_set_id = sticker_set_id
         self.sticker_set_access_hash = sticker_set_access_hash
+        self.sticker_set_version = sticker_set_version
+
+    @staticmethod
+    def _get_thumbnail_layout(thumbnail_source: ThumbnailSource, minor: int) -> Tuple[Tuple[str, ...], str]:
+        """The names and the struct format of the fields that follow the thumbnail source of a photo"""
+        names, layout = THUMBNAIL_FIELDS[thumbnail_source]
+
+        if minor < FileId.MINOR_WITHOUT_VOLUME_ID:
+            names, layout = (*names, "local_id"), f"{layout}i"
+
+        return names, f"<{layout}"
 
     @staticmethod
     def decode(file_id: str):
@@ -248,7 +287,11 @@ class FileId:
         media_id, access_hash = struct.unpack("<qq", buffer.read(16))
 
         if file_type in PHOTO_TYPES:
-            volume_id, = struct.unpack("<q", buffer.read(8))
+            fields = {}
+
+            if minor < FileId.MINOR_WITHOUT_VOLUME_ID:
+                fields["volume_id"], = struct.unpack("<q", buffer.read(8))
+
             thumbnail_source, = (0,) if major < 4 else struct.unpack("<i", buffer.read(4))
 
             try:
@@ -256,77 +299,23 @@ class FileId:
             except ValueError:
                 raise ValueError(f"Unknown thumbnail_source {thumbnail_source} of file_id {file_id}")
 
-            if thumbnail_source == ThumbnailSource.LEGACY:
-                secret, local_id = struct.unpack("<qi", buffer.read(12))
+            names, layout = FileId._get_thumbnail_layout(thumbnail_source, minor)
+            fields.update(zip(names, struct.unpack(layout, buffer.read(struct.calcsize(layout)))))
 
-                return FileId(
-                    major=major,
-                    minor=minor,
-                    file_type=file_type,
-                    dc_id=dc_id,
-                    file_reference=file_reference,
-                    media_id=media_id,
-                    access_hash=access_hash,
-                    volume_id=volume_id,
-                    thumbnail_source=thumbnail_source,
-                    secret=secret,
-                    local_id=local_id
-                )
+            if "thumbnail_size" in fields:
+                fields["thumbnail_size"] = chr(fields["thumbnail_size"])
 
-            if thumbnail_source == ThumbnailSource.THUMBNAIL:
-                thumbnail_file_type, thumbnail_size, local_id = struct.unpack("<iii", buffer.read(12))
-                thumbnail_size = chr(thumbnail_size)
-
-                return FileId(
-                    major=major,
-                    minor=minor,
-                    file_type=file_type,
-                    dc_id=dc_id,
-                    file_reference=file_reference,
-                    media_id=media_id,
-                    access_hash=access_hash,
-                    volume_id=volume_id,
-                    thumbnail_source=thumbnail_source,
-                    thumbnail_file_type=thumbnail_file_type,
-                    thumbnail_size=thumbnail_size,
-                    local_id=local_id
-                )
-
-            if thumbnail_source in (ThumbnailSource.CHAT_PHOTO_SMALL, ThumbnailSource.CHAT_PHOTO_BIG):
-                chat_id, chat_access_hash, local_id = struct.unpack("<qqi", buffer.read(20))
-
-                return FileId(
-                    major=major,
-                    minor=minor,
-                    file_type=file_type,
-                    dc_id=dc_id,
-                    file_reference=file_reference,
-                    media_id=media_id,
-                    access_hash=access_hash,
-                    volume_id=volume_id,
-                    thumbnail_source=thumbnail_source,
-                    chat_id=chat_id,
-                    chat_access_hash=chat_access_hash,
-                    local_id=local_id
-                )
-
-            if thumbnail_source == ThumbnailSource.STICKER_SET_THUMBNAIL:
-                sticker_set_id, sticker_set_access_hash, local_id = struct.unpack("<qqi", buffer.read(20))
-
-                return FileId(
-                    major=major,
-                    minor=minor,
-                    file_type=file_type,
-                    dc_id=dc_id,
-                    file_reference=file_reference,
-                    media_id=media_id,
-                    access_hash=access_hash,
-                    volume_id=volume_id,
-                    thumbnail_source=thumbnail_source,
-                    sticker_set_id=sticker_set_id,
-                    sticker_set_access_hash=sticker_set_access_hash,
-                    local_id=local_id
-                )
+            return FileId(
+                major=major,
+                minor=minor,
+                file_type=file_type,
+                dc_id=dc_id,
+                file_reference=file_reference,
+                media_id=media_id,
+                access_hash=access_hash,
+                thumbnail_source=thumbnail_source,
+                **fields
+            )
 
         if file_type in DOCUMENT_TYPES:
             return FileId(
@@ -364,34 +353,19 @@ class FileId:
         buffer.write(struct.pack("<qq", self.media_id, self.access_hash))
 
         if self.file_type in PHOTO_TYPES:
-            buffer.write(struct.pack("<q", self.volume_id))
+            if minor < FileId.MINOR_WITHOUT_VOLUME_ID:
+                buffer.write(struct.pack("<q", self.volume_id))
 
             if major >= 4:
                 buffer.write(struct.pack("<i", self.thumbnail_source))
 
-            if self.thumbnail_source == ThumbnailSource.LEGACY:
-                buffer.write(struct.pack("<qi", self.secret, self.local_id))
-            elif self.thumbnail_source == ThumbnailSource.THUMBNAIL:
-                buffer.write(struct.pack(
-                    "<iii",
-                    self.thumbnail_file_type,
-                    ord(self.thumbnail_size),
-                    self.local_id
-                ))
-            elif self.thumbnail_source in (ThumbnailSource.CHAT_PHOTO_SMALL, ThumbnailSource.CHAT_PHOTO_BIG):
-                buffer.write(struct.pack(
-                    "<qqi",
-                    self.chat_id,
-                    self.chat_access_hash,
-                    self.local_id
-                ))
-            elif self.thumbnail_source == ThumbnailSource.STICKER_SET_THUMBNAIL:
-                buffer.write(struct.pack(
-                    "<qqi",
-                    self.sticker_set_id,
-                    self.sticker_set_access_hash,
-                    self.local_id
-                ))
+            names, layout = FileId._get_thumbnail_layout(self.thumbnail_source, minor)
+            values = [getattr(self, name) for name in names]
+
+            if "thumbnail_size" in names:
+                values[names.index("thumbnail_size")] = ord(self.thumbnail_size)
+
+            buffer.write(struct.pack(layout, *values))
         elif file_type in DOCUMENT_TYPES:
             buffer.write(struct.pack("<ii", minor, major))
 

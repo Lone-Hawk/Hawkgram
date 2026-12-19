@@ -240,3 +240,14 @@ async def test_the_bot_stops_after_a_conversation_that_ends_while_it_stops(bot):
 
     assert sorted(bot.seen) == [f"{user_id} said nothing" for user_id in USERS]
     assert bot.dispatcher.updates_queue.empty()
+
+
+@pytest.mark.asyncio
+async def test_asking_works_after_the_client_was_restarted(bot):
+    await bot.dispatcher.start()
+    await bot.dispatcher.stop()
+
+    # Plugins are loaded again by the next start, but what gives ask its answers was gone for good
+    await start_with_questions(bot, message_ask, [11])
+    await answer_questions(bot, [11])
+    await bot.dispatcher.stop()

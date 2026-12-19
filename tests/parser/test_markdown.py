@@ -22,6 +22,7 @@
 
 import pytest
 
+import pyrogram
 from pyrogram import enums, raw, types
 from pyrogram.parser.markdown import Markdown
 from pyrogram.parser.parser import Parser
@@ -83,3 +84,19 @@ async def test_backslashes_in_code_are_kept():
     assert result["message"].startswith(r"a\*b")
     assert r"print('\\n')" in result["message"]
     assert [type(e) for e in result["entities"]] == [raw.types.MessageEntityCode, raw.types.MessageEntityPre]
+
+
+@pytest.mark.parametrize("text, spans, expected", [
+    ("\U0001F600 hi", [("BOLD", 0, 1)], '**\U0001f600** hi'),
+    ("a \U0001F600 b", [("BOLD", 2, 1)], 'a **\U0001f600** b'),
+    ("a \U0001F600 b", [("BOLD", 3, 1)], 'a **\U0001f600** b'),
+    ("\U0001F600 hi", [("BOLD", 0, 1), ("ITALIC", 1, 4)], '__**\U0001f600** hi__'),
+], ids=["at-the-start", "first-half", "second-half", "nested"])
+def test_markdown_unparse_entity_that_splits_an_emoji(text, spans, expected):
+    # An emoji counts as two in Telegram's offsets. UnicodeDecodeError: reading such a message's text as Markdown failed
+    kinds = pyrogram.enums.MessageEntityType
+    entities = [pyrogram.types.MessageEntity(type=kinds[kind], offset=offset, length=length)
+                for kind, offset, length in spans]
+
+    assert Markdown.unparse(text, entities) == expected
+    assert [(e.offset, e.length) for e in entities] == [span[1:] for span in spans]

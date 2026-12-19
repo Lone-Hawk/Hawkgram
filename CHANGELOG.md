@@ -29,6 +29,27 @@ What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrof
 - **One message that Hawkgram doesn't know no longer affects others.** Telegram often sends several messages together.
   If one was of an unknown kind, for example from a newer version of Telegram, all of them were lost, including answers
   to requests, and the client reconnected. Now only the unknown one is ignored.
+- **`ask` and `wait_for_message` work after `Client.restart()`.** They never got an answer after a restart or after
+  stopping and starting the same client.
+- **Requests lost with a connection are sent again right away.** They waited for their timeout, 15 seconds by default.
+  After reconnecting, Hawkgram now asks Telegram which requests never arrived and sends only those again, so nothing is
+  done twice.
+- **Fewer reconnects, and fewer messages sent twice by Telegram.** Hawkgram closed the connection when Telegram sent it a
+  message again, kept using an expired session salt while idle, and didn't confirm the last few messages it got, so
+  Telegram kept sending them.
+- **Requests wait longer when Telegram's servers have errors.** All retries were over after about 5 seconds. The waits now
+  grow from half a second to 4 seconds, so a request can survive about half a minute of errors.
+- **Media is never sent again after it was sent.** If Telegram's answer didn't have the sent message, `send_photo` and
+  the other methods for media sent the file again, until an answer had it. They now return `None` in that case.
+- **Photo file_ids from the Bot API work.** Current ones failed with `Unknown thumbnail_source`.
+- **Formatting that splits an emoji no longer fails.** Reading `text.html` or `text.markdown` of such a message raised
+  `UnicodeDecodeError`. The whole emoji is formatted instead.
+- **`get_dialogs` goes on after a chat without its last message**, for example one that was deleted, instead of raising
+  `AttributeError`. No chat is returned twice.
+- **`promote_chat_member` works in basic groups.** Any privilege makes the user an administrator there, and none
+  removes them.
+- **`change_cloud_password` keeps the password hint** unless you pass a new one. It was removed without a word. Pass
+  `new_hint=""` to remove it.
 
 ## Hawkgram 1.8.1: sending received rich messages again
 

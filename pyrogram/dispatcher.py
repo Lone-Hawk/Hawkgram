@@ -380,6 +380,8 @@ class Dispatcher:
             self.handler_worker_tasks.clear()
             self.locks_list.clear()
             self.groups.clear()
+            # Gives ask and wait_for_message their answers: without it they never got one after a restart
+            self.groups[0] = [self.conversation_handler]
             self.error_handlers.clear()
 
             log.info("Stopped %s HandlerTasks", self.client.workers)
