@@ -133,7 +133,9 @@ class Dispatcher:
         self.is_stopping = False
         self.error_handlers = []
 
+        # Filled by queue_update, which keeps it from growing without end
         self.updates_queue = asyncio.Queue()
+        self.dropped_updates = 0
         self.groups = OrderedDict()
 
         self.conversation_handler = ConversationHandler()
@@ -424,6 +426,42 @@ class Dispatcher:
 
                 await asyncio.wait(workers, timeout=5)
                 return
+
+    def is_queue_full(self) -> bool:
+        limit = self.client.max_queued_updates
+
+        return limit is not None and self.updates_queue.qsize() >= limit
+
+    def queue_update(self, update, users: dict, chats: dict):
+        """Have an update handled by the next free worker, or drop it when too many are waiting already.
+
+        Waiting for room here instead would only move the updates somewhere else: they come in over the same connection
+        as the answers the handlers wait for, so it has to be read in any case.
+        """
+        if self.is_queue_full():
+            if not self.dropped_updates:
+                log.warning(
+                    "[%s] The queue of updates is full (%s): they come in faster than they are handled. "
+                    "New updates are dropped until there is room",
+                    self.client.name, self.client.max_queued_updates
+                )
+
+            self.dropped_updates += 1
+            return
+
+        if self.dropped_updates:
+            log.warning("[%s] %s updates were dropped", self.client.name, self.dropped_updates)
+            self.dropped_updates = 0
+
+        self.updates_queue.put_nowait((update, users, chats))
+
+    async def queue_recovered_update(self, update, users: dict, chats: dict):
+        """The same for an update that was missed, which can wait: Telegram keeps the ones after it"""
+        # Without workers (no_updates) there would never be room
+        while self.is_queue_full() and self.handler_worker_tasks:
+            await asyncio.sleep(0.05)
+
+        self.queue_update(update, users, chats)
 
     def add_worker(self):
         lock = asyncio.Lock()

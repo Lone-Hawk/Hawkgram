@@ -19,6 +19,26 @@ What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrof
 - **Made-up data can't freeze the client while it connects.** Someone between you and Telegram, such as the owner of a
   proxy, could use up all memory or keep the program busy for hours with one small packet during the key exchange.
   Such data is now refused.
+- **A flood of updates can't use up all memory.** Updates that came in faster than your handlers finished were kept
+  without a limit. Now at most 20,000 wait; beyond that, new ones are dropped, with a warning in the log. Change the
+  limit with `Client(max_queued_updates=...)`, or pass `None` for no limit. Updates fetched after a restart or a gap
+  wait for room instead of being dropped.
+- **You notice when the session was deleted.** When Telegram doesn't know the login any more, the `on_disconnect`
+  handler is now called and the connection is closed. Before, the client looked connected but did nothing. `stop()`
+  also works then, instead of raising `Unauthorized` before everything was closed.
+- **The folder of a file stays private.** Uploads told Telegram the full path of the file. When you sent an opened file,
+  such as `open("/home/me/report.pdf", "rb")`, the path was also sent as the file's name. Now only the name is sent.
+- **A wrong custom emoji or mention no longer stops a message.** `<emoji id="...">` with a missing or invalid id, a
+  Markdown image such as `![cat](https://...)` and a `tg://user` link with an impossible id raised an error. Their text is
+  now sent as plain text.
+- **`get_payment_form` works.** It failed with `AttributeError` for every form. Forms for gifts have no bot, title or
+  description, so these are `None` there.
+- **`send_paid_media` can upload videos and animations.** It failed with `AttributeError` for all that weren't a file_id.
+- **Gifts of channels work in `set_gift_resale_price` and `set_pinned_gifts`.** The first didn't find the channel with a
+  MongoDB session, and the second always failed for them. Ids that make no sense now raise `ValueError`.
+- **`cryptography` 50.0.0 or newer is required.** Older versions have known security problems, none of them known to be in
+  the part Hawkgram uses. pip updates it together with Hawkgram. On Intel Macs, 32-bit Windows and PyPy 3.10 there are
+  no ready-made packages of these versions, so pip has to build it there, which needs Rust.
 - **Releases are built with fixed tools, after the tests pass.** The newest version of each build tool used to be
   installed at that moment. Now only known files are, checked by their hashes.
 - **Bots can upload files in rich messages.** Since 1.7.0, a photo, video or other file given as a path, URL or file

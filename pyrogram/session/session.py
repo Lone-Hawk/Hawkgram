@@ -281,10 +281,13 @@ class Session:
 
         await self.connection.close()
 
+        error = None
+
         if self.recv_task:
             await asyncio.wait([self.recv_task])
-            # Raises the error that ended it, e.g. for a login that doesn't exist any more
-            self.recv_task.result()
+            # E.g. for a login that doesn't exist any more. Taken once: the disconnect handler may stop the client
+            error = self.recv_task.exception()
+            self.recv_task = None
 
         if not self.is_media and callable(self.client.disconnect_handler):
             try:
@@ -293,6 +296,13 @@ class Session:
                 log.exception(e)
 
         log.info("Session stopped")
+
+        if error is not None:
+            # Whoever stops the session doesn't need its login any more, and has more to close
+            if not self.is_stopped:
+                raise error
+
+            log.warning("[%s] The connection ended with an error: %s", self.client.name, error)
 
     async def restart(self):
         """Replace the connection. Does nothing once the session is stopped"""
@@ -563,6 +573,10 @@ class Session:
                     error_code = -Int.read(BytesIO(packet))
 
                     if error_code == 404:
+                        # Closes the connection, which can't be used any more, and tells the disconnect handler
+                        if self.is_started.is_set():
+                            self.start_restart()
+
                         raise Unauthorized(
                             "Auth key not found in the system. You must delete your session file "
                             "and log in again with your phone number or bot token."

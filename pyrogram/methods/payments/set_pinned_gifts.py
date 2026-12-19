@@ -18,11 +18,10 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
-import re
 from typing import List, Union
 
 import pyrogram
-from pyrogram import raw
+from pyrogram import raw, utils
 
 
 class SetPinnedGifts:
@@ -55,36 +54,9 @@ class SetPinnedGifts:
             .. code-block:: python
 
                 # Set pinned gifts in user profile
-                await app.set_pinned_gifts(received_gift_ids=["123", "456"])
+                await app.set_pinned_gifts(owner_id="me", owned_gift_ids=["123", "456"])
         """
-        stargifts = []
-
-        for gift in owned_gift_ids:
-            if not isinstance(gift, str):
-                raise ValueError(f"gift id has to be str, but {type(gift)} was provided")
-
-            saved_gift_match = re.match(r"^(\d+)_(\d+)$", str(gift))
-            slug_match = self.UPGRADED_GIFT_RE.match(str(gift))
-
-            if saved_gift_match:
-                stargifts.append(
-                    raw.types.InputSavedStarGiftChat(
-                        peer=await self.resolve_peer(saved_gift_match.group(1)),
-                        saved_id=int(saved_gift_match.group(2))
-                    )
-                )
-            elif slug_match:
-                stargifts.append(
-                    raw.types.InputSavedStarGiftSlug(
-                        slug=slug_match.group(1)
-                    )
-                )
-            else:
-                stargifts.append(
-                    raw.types.InputSavedStarGiftUser(
-                        msg_id=int(gift)
-                    )
-                )
+        stargifts = [await utils.get_input_saved_star_gift(self, gift_id) for gift_id in owned_gift_ids]
 
         r = await self.invoke(
             raw.functions.payments.ToggleStarGiftsPinnedToTop(

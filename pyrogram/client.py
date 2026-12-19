@@ -243,6 +243,12 @@ class Client(Methods):
             Close connections for uploads and downloads that haven't been used for this many seconds. The next transfer
             opens them again, without a new login. Pass None to keep them open until the client stops.
             Defaults to 600 (10 minutes).
+
+        max_queued_updates (``int``, *optional*):
+            Number of updates that can wait for a free worker. When updates come in faster than your handlers finish,
+            new ones are dropped, with a warning in the log, once this many are waiting: the program would run out of
+            memory otherwise. 20,000 updates take about 60 MB. Pass None for no limit.
+            Defaults to 20000.
     """
 
     APP_VERSION = f"Hawkgram {__version__}"
@@ -267,6 +273,7 @@ class Client(Methods):
     UPLOAD_CONNECTIONS = None
     DOWNLOAD_CONNECTIONS = None
     MEDIA_SESSION_IDLE_TIMEOUT = 10 * 60
+    MAX_QUEUED_UPDATES = 20000
     # Idle media sessions are looked for every this many seconds, or more often for a shorter timeout
     MEDIA_SESSION_CHECK_INTERVAL = 60
 
@@ -324,7 +331,8 @@ class Client(Methods):
         progress_interval: Optional[float] = None,
         upload_connections: Optional[int] = UPLOAD_CONNECTIONS,
         download_connections: Optional[int] = DOWNLOAD_CONNECTIONS,
-        media_session_idle_timeout: Optional[float] = MEDIA_SESSION_IDLE_TIMEOUT
+        media_session_idle_timeout: Optional[float] = MEDIA_SESSION_IDLE_TIMEOUT,
+        max_queued_updates: Optional[int] = MAX_QUEUED_UPDATES
     ):
         super().__init__()
 
@@ -363,7 +371,8 @@ class Client(Methods):
         self.progress_interval = utils.ProgressThrottle(progress_interval).interval
 
         for parameter, value in (("upload_connections", upload_connections),
-                                 ("download_connections", download_connections)):
+                                 ("download_connections", download_connections),
+                                 ("max_queued_updates", max_queued_updates)):
             if value is not None and value < 1:
                 raise ValueError(f"{parameter} must be None or at least 1")
 
@@ -371,6 +380,7 @@ class Client(Methods):
             raise ValueError("media_session_idle_timeout must be None or more than 0")
 
         self.media_session_idle_timeout = media_session_idle_timeout
+        self.max_queued_updates = max_queued_updates
         self.upload_connections = upload_connections
         self.download_connections = download_connections
         self.client_platform = client_platform
@@ -780,7 +790,7 @@ class Client(Methods):
                                 users.update({u.id: u for u in diff.users})
                                 chats.update({c.id: c for c in diff.chats})
 
-                self.dispatcher.updates_queue.put_nowait((update, users, chats))
+                self.dispatcher.queue_update(update, users, chats)
         elif isinstance(updates, (raw.types.UpdateShortMessage, raw.types.UpdateShortChatMessage)):
             await self._save_update_state(0, updates.pts, date=updates.date)
 
@@ -797,7 +807,7 @@ class Client(Methods):
             other_updates = getattr(diff, "other_updates", None)
 
             if new_messages:
-                self.dispatcher.updates_queue.put_nowait((
+                self.dispatcher.queue_update(
                     raw.types.UpdateNewMessage(
                         message=new_messages[0],
                         pts=updates.pts,
@@ -805,11 +815,11 @@ class Client(Methods):
                     ),
                     {u.id: u for u in diff.users},
                     {c.id: c for c in diff.chats}
-                ))
+                )
             elif other_updates:
-                self.dispatcher.updates_queue.put_nowait((other_updates[0], {}, {}))
+                self.dispatcher.queue_update(other_updates[0], {}, {})
         elif isinstance(updates, raw.types.UpdateShort):
-            self.dispatcher.updates_queue.put_nowait((updates.update, {}, {}))
+            self.dispatcher.queue_update(updates.update, {}, {})
 
             if getattr(updates.update, "qts", None):
                 await self._save_update_state(0, qts=updates.update.qts)
@@ -1008,23 +1018,19 @@ class Client(Methods):
 
             for message in diff.new_messages:
                 message_updates_counter += 1
-                self.dispatcher.updates_queue.put_nowait(
-                    (
-                        raw.types.UpdateNewMessage(
-                            message=message,
-                            pts=pts,
-                            pts_count=-1
-                        ),
-                        users,
-                        chats
-                    )
+                await self.dispatcher.queue_recovered_update(
+                    raw.types.UpdateNewMessage(
+                        message=message,
+                        pts=pts,
+                        pts_count=-1
+                    ),
+                    users,
+                    chats
                 )
 
             for update in diff.other_updates:
                 other_updates_counter += 1
-                self.dispatcher.updates_queue.put_nowait(
-                    (update, users, chats)
-                )
+                await self.dispatcher.queue_recovered_update(update, users, chats)
 
             await self._save_update_state(id, pts, qts, date)
 

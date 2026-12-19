@@ -243,3 +243,35 @@ def test_html_unparse_entity_that_splits_an_emoji(text, spans, expected):
 
     assert HTML.unparse(text, entities) == expected
     assert [(e.offset, e.length) for e in entities] == [span[1:] for span in spans]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tag", [
+    "<emoji>", '<emoji id="">', '<emoji id="cat">', '<emoji id="5.5">', f'<emoji id="{2 ** 63}">', "<emoji id>"
+])
+async def test_html_custom_emoji_without_a_valid_id_is_plain_text(tag):
+    # TypeError or ValueError: nothing was sent, e.g. when the text came from a user
+    result = await HTML(None).parse(f"<b>a {tag}\U0001F525</emoji> b</b>")
+
+    assert result["message"] == "a \U0001F525 b"
+    assert result["entities"] == [pyrogram.raw.types.MessageEntityBold(offset=0, length=6)]
+
+
+@pytest.mark.asyncio
+async def test_html_custom_emoji_keeps_its_id():
+    result = await HTML(None).parse('<emoji id="5368324170671202286">\U0001F525</emoji>')
+
+    assert result["entities"] == [
+        pyrogram.raw.types.MessageEntityCustomEmoji(offset=0, length=2, document_id=5368324170671202286)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_html_mention_with_an_impossible_user_id_is_plain_text():
+    client = pyrogram.Client("test", api_id=1, api_hash="0" * 32, in_memory=True)
+    await client.storage.open()
+    client.is_connected = True
+
+    result = await HTML(client).parse(f'<a href="tg://user?id={10 ** 30}">someone</a>')
+
+    assert result == {"message": "someone", "entities": None}

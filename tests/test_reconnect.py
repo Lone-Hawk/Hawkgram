@@ -33,7 +33,7 @@ import pytest_asyncio
 from pyrogram import raw
 from pyrogram.crypto import aes
 from pyrogram.crypto.mtproto import kdf
-from pyrogram.errors import ApiIdInvalid, InternalServerError, ServiceUnavailable
+from pyrogram.errors import ApiIdInvalid, InternalServerError, ServiceUnavailable, Unauthorized
 from pyrogram.raw.core import Message
 from pyrogram.session import Session
 
@@ -600,3 +600,67 @@ async def test_requests_wait_longer_each_time_telegrams_servers_fail(telegram, m
 
     # All ten retries used to be over after five seconds
     assert delays == [0.5, 1, 2, 4, 4, 4]
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Telegram doesn't know the login any more (transport error 404)
+# ---------------------------------------------------------------------------------------------------------------
+
+AUTH_KEY_NOT_FOUND = struct.pack("<i", -404)
+
+
+@pytest.fixture
+def disconnections(telegram):
+    calls = []
+
+    async def disconnect_handler(_):
+        calls.append(True)
+
+    telegram.client.disconnect_handler = disconnect_handler
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_the_disconnect_handler_is_called_when_the_login_is_gone(telegram, disconnections, caplog):
+    session = telegram.session()
+    await session.start()
+
+    # Nothing happened until a ping failed, and then the error ended everything before the handler was called
+    telegram.connections[0].packets.put_nowait(AUTH_KEY_NOT_FOUND)
+    await asyncio.sleep(0.2)
+
+    assert disconnections == [True]
+    assert len(telegram.connections) == 1 and telegram.open == []
+    assert "Auth key not found" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_session_whose_login_is_gone_can_be_stopped(telegram, disconnections, caplog):
+    session = telegram.session()
+    await session.start()
+    telegram.connections[0].packets.put_nowait(AUTH_KEY_NOT_FOUND)
+
+    # Raised Unauthorized, so Client.stop() ended before it closed the storage. Once in the middle of it, once after it
+    await asyncio.sleep(0)
+    await session.stop()
+    await session.stop()
+
+    assert disconnections and telegram.open == []
+    assert "Auth key not found" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_starting_with_a_login_that_is_gone_is_an_error(telegram, monkeypatch):
+    monkeypatch.setattr(Session, "START_TIMEOUT", 0.1)
+    connect = Connection.connect
+
+    async def connect_and_refuse(self):
+        await connect(self)
+        self.packets.put_nowait(AUTH_KEY_NOT_FOUND)
+
+    monkeypatch.setattr(Connection, "connect", connect_and_refuse)
+
+    with pytest.raises(Unauthorized, match="Auth key not found"):
+        await asyncio.wait_for(telegram.session().start(), 5)
+
+    assert len(telegram.connections) == 1 and telegram.open == []

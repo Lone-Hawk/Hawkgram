@@ -25,11 +25,11 @@ class Invoice(Object):
     """Contains information about an Invoice.
 
     Parameters:
-        title (``str``):
-            Product name.
+        title (``str``, *optional*):
+            Product name. Payment forms for gifts don't have one.
 
-        description (``str``):
-            Product description.
+        description (``str``, *optional*):
+            Product description. Payment forms for gifts don't have one.
 
         currency (``str``):
             Currency code.
@@ -37,8 +37,9 @@ class Invoice(Object):
         total_amount (``int``):
             Total price in the smallest units of the currency.
 
-        start_parameter (``str``):
+        start_parameter (``str``, *optional*):
             Unique bot deep-linking parameter that can be used to generate this invoice.
+            Only for invoices in messages.
 
         shipping_address_requested (``bool``, *optional*):
             True, if the the shipping address is requested.
@@ -53,11 +54,11 @@ class Invoice(Object):
     def __init__(
         self,
         *,
-        title: str,
-        description :  str,
+        title: str = None,
+        description: str = None,
         currency: str,
         total_amount: int,
-        start_parameter: str,
+        start_parameter: str = None,
         shipping_address_requested: bool = None,
         test: bool = None,
         receipt_message_id: int = None,
@@ -87,4 +88,20 @@ class Invoice(Object):
             shipping_address_requested=message_invoice.shipping_address_requested,
             test=message_invoice.test,
             receipt_message_id=message_invoice.receipt_msg_id
+        )
+
+    @staticmethod
+    def _parse_payment_form(
+        payment_form: "raw.base.payments.PaymentForm"
+    ) -> "Invoice":
+        # Not the same type as the invoice in a message: the title is in the form, and the price is split into parts
+        invoice = payment_form.invoice
+
+        return Invoice(
+            title=getattr(payment_form, "title", None),
+            description=getattr(payment_form, "description", None),
+            currency=invoice.currency,
+            total_amount=sum(price.amount for price in invoice.prices),
+            shipping_address_requested=invoice.shipping_address_requested,
+            test=invoice.test
         )

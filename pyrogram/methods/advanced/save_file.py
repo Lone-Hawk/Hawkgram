@@ -191,7 +191,7 @@ class SaveFile:
             else:
                 raise ValueError("Invalid file. Expected a file path as string or a binary (not text) file pointer")
 
-            file_name = getattr(fp, "name", "file.jpg")
+            file_name = utils.get_file_name(fp, "file.jpg")
 
             fp.seek(0, io.SEEK_END)
             file_size = fp.tell()

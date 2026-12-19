@@ -76,3 +76,12 @@ def test_actions_and_build_tools_are_kept_up_to_date():
 
     assert 'package-ecosystem: "github-actions"' in dependabot
     assert 'directory: "/.github/requirements"' in dependabot
+
+
+def test_old_versions_of_cryptography_are_not_accepted():
+    project = (GITHUB.parent / "pyproject.toml").read_text(encoding="utf-8")
+    (minimum,) = re.findall(r'"cryptography>=(\d+)\.', project)
+
+    # Every version before 50.0.0 has known vulnerabilities (OSV, 2026-12-19). pip keeps an installed version that is
+    # accepted, so without this an old one stays
+    assert int(minimum) >= 50

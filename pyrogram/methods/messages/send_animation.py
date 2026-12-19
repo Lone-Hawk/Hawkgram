@@ -283,7 +283,7 @@ class SendAnimation:
                             w=width,
                             h=height
                         ),
-                        raw.types.DocumentAttributeFilename(file_name=file_name or animation.name),
+                        raw.types.DocumentAttributeFilename(file_name=file_name or utils.get_file_name(animation)),
                         raw.types.DocumentAttributeAnimated()
                     ]
                 )

@@ -52,6 +52,16 @@ class Parser(HTMLParser):
         self.entities = []
         self.tag_entities = {}
 
+    @staticmethod
+    def parse_id(value: Optional[str]) -> Optional[int]:
+        """The id in a tag, None if it isn't one. Ids are 64-bit numbers"""
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            return None
+
+        return number if -2 ** 63 <= number < 2 ** 63 else None
+
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         extra = {}
@@ -81,14 +91,20 @@ class Parser(HTMLParser):
 
             if mention:
                 entity = raw.types.InputMessageEntityMentionName
-                extra["user_id"] = int(mention.group(1))
+                extra["user_id"] = self.parse_id(mention.group(1))
+
+                if extra["user_id"] is None:
+                    return
             else:
                 entity = raw.types.MessageEntityTextUrl
                 extra["url"] = url
         elif tag == "emoji":
             entity = raw.types.MessageEntityCustomEmoji
-            custom_emoji_id = int(attrs.get("id"))
-            extra["document_id"] = custom_emoji_id
+            extra["document_id"] = self.parse_id(attrs.get("id"))
+
+            # Like a tag that doesn't exist: the text in it, usually a normal emoji, is kept
+            if extra["document_id"] is None:
+                return
         else:
             return
 

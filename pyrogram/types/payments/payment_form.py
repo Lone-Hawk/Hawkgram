@@ -31,19 +31,19 @@ class PaymentForm(Object):
         id (``int``):
             Form id.
 
-        bot (``str``):
-            Bot.
+        bot (:obj:`~pyrogram.types.User`, *optional*):
+            The bot that gets the payment. Forms for gifts don't have one.
 
-        title (``str``):
-            Form title.
+        title (``str``, *optional*):
+            Form title. Forms for gifts don't have one.
 
-        description (``str``):
-            Form description.
+        description (``str``, *optional*):
+            Form description. Forms for gifts don't have one.
 
-        invoice (``str``):
-            Invoice.
+        invoice (:obj:`~pyrogram.types.Invoice`):
+            Invoice, with the currency and the price.
 
-        provider (``str``, *optional*):
+        provider (:obj:`~pyrogram.types.User`, *optional*):
             Payment provider.
 
         url (``str``, *optional*):
@@ -69,9 +69,9 @@ class PaymentForm(Object):
         *,
         client: "pyrogram.Client" = None,
         id: int,
-        bot: "types.User",
-        title: str,
-        description: str,
+        bot: Optional["types.User"] = None,
+        title: Optional[str] = None,
+        description: Optional[str] = None,
         invoice: "types.Invoice",
         provider: Optional["types.User"] = None,
         url: Optional[str] = None,
@@ -101,14 +101,15 @@ class PaymentForm(Object):
 
     @staticmethod
     def _parse(client, payment_form: "raw.base.payments.PaymentForm") -> "PaymentForm":
-        users = {i.id: i for i in payment_form.users}
+        # Forms for gifts have only an id and an invoice
+        users = {i.id: i for i in getattr(payment_form, "users", [])}
 
         return PaymentForm(
             id=payment_form.form_id,
-            bot=types.User._parse(client, users.get(payment_form.bot_id)),
-            title=payment_form.title,
-            description=payment_form.description,
-            invoice=types.Invoice._parse(payment_form.invoice),
+            bot=types.User._parse(client, users.get(getattr(payment_form, "bot_id", None))),
+            title=getattr(payment_form, "title", None),
+            description=getattr(payment_form, "description", None),
+            invoice=types.Invoice._parse_payment_form(payment_form),
             provider=types.User._parse(client, users.get(getattr(payment_form, "provider_id", None))),
             url=getattr(payment_form, "url", None),
             can_save_credentials=getattr(payment_form, "can_save_credentials", None),

@@ -183,7 +183,7 @@ class SendPaidMedia:
                                 is_animation = True
                         attributes = [
                             raw.types.DocumentAttributeVideo(
-                                supports_streaming=True if is_animation else (i.supports_streaming or None),
+                                supports_streaming=is_animation or getattr(i, "supports_streaming", None) or None,
                                 duration=i.duration,
                                 w=i.width,
                                 h=i.height
@@ -201,9 +201,7 @@ class SendPaidMedia:
                                     spoiler=i.has_spoiler,
                                     mime_type=self.guess_mime_type(i.media) or "video/mp4",
                                     nosound_video=is_animation,
-                                    attributes=attributes,
-                                    video_cover=await self.save_file(i.cover),
-                                    video_timestamp=i.start_timestamp
+                                    attributes=attributes
                                 )
                             )
                         )
@@ -222,8 +220,6 @@ class SendPaidMedia:
                                 peer=await self.resolve_peer(chat_id),
                                 media=raw.types.InputMediaDocumentExternal(
                                     url=i.media,
-                                    video_cover=await self.save_file(i.cover),
-                                    video_timestamp=i.start_timestamp,
                                     spoiler=i.has_spoiler
                                 )
                             )
@@ -250,15 +246,13 @@ class SendPaidMedia:
                                 mime_type=self.guess_mime_type(getattr(i.media, "name", "video.mp4")) or "video/mp4",
                                 attributes=[
                                     raw.types.DocumentAttributeVideo(
-                                        supports_streaming=i.supports_streaming or None,
+                                        supports_streaming=getattr(i, "supports_streaming", None) or None,
                                         duration=i.duration,
                                         w=i.width,
                                         h=i.height
                                     ),
-                                    raw.types.DocumentAttributeFilename(file_name=getattr(i.media, "name", "video.mp4"))
-                                ],
-                                video_cover=await self.save_file(i.cover),
-                                video_timestamp=i.start_timestamp
+                                    raw.types.DocumentAttributeFilename(file_name=utils.get_file_name(i.media, "video.mp4"))
+                                ]
                             )
                         )
                     )

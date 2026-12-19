@@ -92,7 +92,7 @@ class EditInlineMedia:
         if is_uploaded_file:
             filename_attribute = [
                 raw.types.DocumentAttributeFilename(
-                    file_name=media.media.name if is_bytes_io else os.path.basename(media.media)
+                    file_name=utils.get_file_name(media.media, "media") if is_bytes_io else os.path.basename(media.media)
                 )
             ]
         else:

@@ -671,3 +671,38 @@ async def test_stop_transmission_stops_a_parallel_download(client, tmp_path):
 
     assert await client.handle_download(packet) is None
     assert list(tmp_path.iterdir()) == [] and len(server.requests) < 11 + 15
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The name given to Telegram
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [5, 11 * 1024 * 1024], ids=["small", "big"])
+@pytest.mark.parametrize("as_object", [False, True], ids=["path", "file-object"])
+async def test_uploads_send_the_file_name_without_its_folder(client, tmp_path, size, as_object):
+    serve(client, Server())
+    path = tmp_path / "photo.jpg"
+    path.write_bytes(bytes(size))
+
+    if as_object:
+        with open(path, "rb") as file:
+            uploaded = await client.save_file(file)
+    else:
+        uploaded = await client.save_file(str(path))
+
+    assert uploaded.name == "photo.jpg"
+
+
+@pytest.mark.asyncio
+async def test_a_file_without_a_usable_name_is_uploaded(client, tmp_path):
+    serve(client, Server())
+    (tmp_path / "x").write_bytes(b"data")
+
+    # The name of a file opened by its descriptor is a number
+    with open(os.open(tmp_path / "x", os.O_RDONLY), "rb") as file:
+        uploaded = await client.save_file(file)
+
+    assert uploaded.name == "file.jpg"
+    uploaded.write()
+    assert (await client.save_file(io.BytesIO(b"data"))).name == "file.jpg"

@@ -353,7 +353,7 @@ class SendVideo:
                             w=width,
                             h=height
                         ),
-                        raw.types.DocumentAttributeFilename(file_name=file_name or video.name)
+                        raw.types.DocumentAttributeFilename(file_name=file_name or utils.get_file_name(video))
                     ],
                     video_cover=vidcover_file,
                     video_timestamp=start_timestamp

@@ -7,7 +7,7 @@ authors = [{ name = "Lone Hawk" }]
 # pymediainfo-pyrofork is a fork maintained by a single third party: it's capped at the latest reviewed release,
 # so a new release is only installed after it has been reviewed and the bound raised
 dependencies = [
-    "cryptography>=42.0.0",
+    "cryptography>=50.0.0",
     "python-socks[asyncio]>=3.0.0,<4.0.0",
     "pymediainfo-pyrofork>=6.0.1,<=6.0.2",
 ]

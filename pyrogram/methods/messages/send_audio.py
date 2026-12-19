@@ -266,7 +266,7 @@ class SendAudio:
                             performer=performer,
                             title=title
                         ),
-                        raw.types.DocumentAttributeFilename(file_name=file_name or audio.name)
+                        raw.types.DocumentAttributeFilename(file_name=file_name or utils.get_file_name(audio))
                     ]
                 )
 

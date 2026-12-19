@@ -1264,3 +1264,162 @@ async def test_a_subscription_is_not_paid_above_the_maximum_either(client):
         await client.send_payment_form(invoice_link="slug", max_star_count=49, allow_subscription=True)
 
     assert len(client.requests) == 1
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# get_payment_form reads every kind of payment form
+# ---------------------------------------------------------------------------------------------------------------
+
+def invoice(currency="XTR", *amounts):
+    return T.Invoice(
+        currency=currency, test=True, prices=[T.LabeledPrice(label="Price", amount=amount) for amount in amounts]
+    )
+
+
+@pytest.mark.asyncio
+async def test_get_payment_form_for_a_regular_invoice(client):
+    client.responses = [T.payments.PaymentForm(
+        form_id=42, bot_id=BOT_ID, title="Title", description="Description", invoice=invoice("EUR", 900, 100),
+        provider_id=USER_ID, url="https://example.com", users=[raw_user(BOT_ID), raw_user(USER_ID)],
+    )]
+
+    # AttributeError: the invoice of a payment form was read like the invoice in a message, which has other fields
+    form = await client.get_payment_form(invoice_link="slug")
+
+    assert (form.id, form.title, form.description, form.url) == (42, "Title", "Description", "https://example.com")
+    assert (form.bot.id, form.provider.id) == (BOT_ID, USER_ID)
+    assert (form.invoice.title, form.invoice.description) == ("Title", "Description")
+    # What is paid is the sum of the prices
+    assert (form.invoice.currency, form.invoice.total_amount, form.invoice.test) == ("EUR", 1000, True)
+
+
+@pytest.mark.asyncio
+async def test_get_payment_form_for_telegram_stars(client):
+    client.responses = [T.payments.PaymentFormStars(
+        form_id=42, bot_id=BOT_ID, title="Title", description="Description", invoice=invoice("XTR", 50),
+        users=[raw_user(BOT_ID)],
+    )]
+
+    form = await client.get_payment_form(chat_id=USER_ID, message_id=5)
+
+    assert (form.id, form.bot.id, form.provider) == (42, BOT_ID, None)
+    assert (form.invoice.title, form.invoice.currency, form.invoice.total_amount) == ("Title", "XTR", 50)
+
+
+@pytest.mark.asyncio
+async def test_get_payment_form_for_a_gift(client):
+    # These have neither a bot nor a title
+    client.responses = [gift_payment_form(25)]
+
+    form = await client.get_payment_form(invoice_link="slug")
+
+    assert (form.id, form.bot, form.title, form.description) == (42, None, None, None)
+    assert (form.invoice.currency, form.invoice.total_amount) == ("XTR", 25)
+    assert isinstance(form.raw, T.payments.PaymentFormStarGift)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Gifts owned by channels
+# ---------------------------------------------------------------------------------------------------------------
+
+CHANNEL_GIFT = T.InputSavedStarGiftChat(
+    peer=T.InputPeerChannel(channel_id=CHANNEL_RAW_ID, access_hash=9), saved_id=7
+)
+
+
+@pytest.mark.asyncio
+async def test_set_gift_resale_price_finds_the_channel_of_a_gift(client):
+    await client.set_gift_resale_price(f"{CHANNEL_ID}_7", 100)
+
+    # The id was looked up as text, which is a phone number or username: MongoDB sessions never found the channel
+    assert client.requests[0].stargift == CHANNEL_GIFT
+
+
+@pytest.mark.asyncio
+async def test_set_pinned_gifts_accepts_every_kind_of_gift_id(client):
+    await client.set_pinned_gifts("me", [f"{CHANNEL_ID}_7", "123", "https://t.me/nft/Gift-1"])
+
+    # OverflowError: int() ignores underscores, so the gift of a channel was read as one very long message id
+    assert client.requests[0].stargift == [
+        CHANNEL_GIFT, T.InputSavedStarGiftUser(msg_id=123), T.InputSavedStarGiftSlug(slug="Gift-1")
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gift_id", ["12_34", "-100_", "gift", "", "-5"])
+async def test_gift_ids_that_make_no_sense_are_refused(client, gift_id):
+    with pytest.raises(ValueError, match="gift"):
+        await client.set_pinned_gifts("me", [gift_id])
+
+    with pytest.raises(ValueError, match="gift"):
+        await client.set_gift_resale_price(gift_id, 100)
+
+    assert client.requests == []
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Files sent as file objects don't tell the folder they are in
+# ---------------------------------------------------------------------------------------------------------------
+
+UPLOADED_MEDIA = T.MessageMediaDocument(document=T.Document(
+    id=1, access_hash=2, file_reference=b"ref", date=1, mime_type="video/mp4", size=10, dc_id=2, attributes=[]
+))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("send, responses", [
+    (lambda client, file: client.send_document(USER_ID, file), [updates()]),
+    (lambda client, file: client.send_audio(USER_ID, file), [updates()]),
+    (lambda client, file: client.send_video(USER_ID, file), [updates()]),
+    (lambda client, file: client.send_animation(USER_ID, file), [updates()]),
+    (lambda client, file: client.send_sticker(USER_ID, file), [updates()]),
+    (lambda client, file: client.send_media_group(USER_ID, [types.InputMediaDocument(file)]),
+     [UPLOADED_MEDIA, updates()]),
+    (lambda client, file: client.send_media_group(USER_ID, [types.InputMediaAudio(file)]),
+     [UPLOADED_MEDIA, updates()]),
+    (lambda client, file: client.send_media_group(USER_ID, [types.InputMediaVideo(file)]),
+     [UPLOADED_MEDIA, updates()]),
+    (lambda client, file: client.send_paid_media(USER_ID, 5, [types.InputMediaVideo(file)]),
+     [UPLOADED_MEDIA, updates()]),
+], ids=["document", "audio", "video", "animation", "sticker", "group-document", "group-audio", "group-video", "paid"])
+async def test_the_folder_of_an_open_file_is_not_sent(client, tmp_path, send, responses):
+    folder = tmp_path / "private_folder"
+    folder.mkdir()
+    (folder / "report.mp4").write_bytes(b"data")
+    client.responses = responses
+
+    async def save_file(*args, **kwargs):
+        return T.InputFile(id=1, parts=1, name="", md5_checksum="")
+
+    client.save_file = save_file
+
+    with open(folder / "report.mp4", "rb") as file:
+        await send(client, file)
+
+    sent = b"".join(request.write() for request in client.requests)
+    # Everyone who got the file could see where it is on the sender's computer, with the name of the user
+    assert b"report.mp4" in sent
+    assert b"private_folder" not in sent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("media_type", [types.InputMediaVideo, types.InputMediaAnimation], ids=["video", "animation"])
+@pytest.mark.parametrize("source", ["path", "url", "file-object"])
+async def test_send_paid_media_sends_videos(client, tmp_path, media_type, source):
+    (tmp_path / "clip.mp4").write_bytes(b"data")
+    media = {
+        "path": str(tmp_path / "clip.mp4"), "url": "https://example.com/clip.mp4", "file-object": BytesIO(b"data")
+    }[source]
+    client.responses = [UPLOADED_MEDIA, updates()]
+
+    async def save_file(path, *args, **kwargs):
+        return path and T.InputFile(id=1, parts=1, name="", md5_checksum="")
+
+    client.save_file = save_file
+
+    # AttributeError: it read a cover and a start time, which these types don't have
+    await client.send_paid_media(USER_ID, 5, [media_type(media)])
+
+    upload, send = client.requests
+    assert upload.media.video_cover is None
+    assert send.media.stars_amount == 5 and len(send.media.extended_media) == 1

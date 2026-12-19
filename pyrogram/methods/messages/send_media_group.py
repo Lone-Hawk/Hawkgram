@@ -356,7 +356,7 @@ class SendMediaGroup:
                                         w=i.width,
                                         h=i.height
                                     ),
-                                    raw.types.DocumentAttributeFilename(file_name=i.file_name or getattr(i.media, "name", "video.mp4")),
+                                    raw.types.DocumentAttributeFilename(file_name=i.file_name or utils.get_file_name(i.media, "video.mp4")),
                                 ],
                             ),
                         ),
@@ -436,7 +436,7 @@ class SendMediaGroup:
                                         performer=i.performer,
                                         title=i.title
                                     ),
-                                    raw.types.DocumentAttributeFilename(file_name=i.file_name or getattr(i.media, "name", "audio.mp3")),
+                                    raw.types.DocumentAttributeFilename(file_name=i.file_name or utils.get_file_name(i.media, "audio.mp3")),
                                 ],
                             ),
                         ),
@@ -507,7 +507,7 @@ class SendMediaGroup:
                                 file=file,
                                 thumb=thumb,
                                 attributes=[
-                                    raw.types.DocumentAttributeFilename(file_name=i.file_name or getattr(i.media, "name", "file.zip")),
+                                    raw.types.DocumentAttributeFilename(file_name=i.file_name or utils.get_file_name(i.media, "file.zip")),
                                 ],
                             ),
                         ),

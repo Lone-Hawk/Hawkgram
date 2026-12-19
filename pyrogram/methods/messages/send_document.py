@@ -250,7 +250,7 @@ class SendDocument:
                     file=file,
                     thumb=thumb,
                     attributes=[
-                        raw.types.DocumentAttributeFilename(file_name=file_name or document.name)
+                        raw.types.DocumentAttributeFilename(file_name=file_name or utils.get_file_name(document))
                     ]
                 )
 

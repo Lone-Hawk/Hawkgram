@@ -23,6 +23,7 @@ import asyncio
 import pytest
 import pytest_asyncio
 
+import pyrogram
 from pyrogram import raw, utils
 from pyrogram.errors import ChannelPrivate, FloodWait, PeerIdInvalid
 from pyrogram.handlers import MessageHandler
@@ -313,3 +314,94 @@ async def test_one_failing_chat_does_not_keep_the_client_from_starting(client, e
     assert received == [1]
     # A chat that may work again is tried the next time, one that can't be read any more is forgotten
     assert (OTHER_CHANNEL_ID in await client.states()) is kept
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Updates come in faster than they are handled
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_updates_that_do_not_fit_in_the_queue_are_dropped(client, caplog):
+    client.max_queued_updates = 3
+
+    # All of them were kept, until the program ran out of memory
+    await client.handle_updates(wire(updates(*(new_private_message(i, 10 + i) for i in range(1, 6)))))
+    await client.handle_updates(T.UpdateShort(update=T.UpdateConfig(), date=1))
+
+    assert client.dispatcher.updates_queue.qsize() == 3
+    assert caplog.text.count("queue of updates is full") == 1
+
+    # With room again, updates are handled as usual
+    assert client.received() == [1, 2, 3]
+    await client.handle_updates(wire(updates(new_private_message(6, 16))))
+
+    assert client.received() == [6]
+    assert "3 updates were dropped" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_queue_can_be_unlimited(client):
+    client.max_queued_updates = None
+
+    await client.handle_updates(wire(updates(*(new_private_message(i, 10 + i) for i in range(1, 6)))))
+
+    assert client.received() == [1, 2, 3, 4, 5]
+
+
+@pytest.mark.asyncio
+async def test_recovered_updates_wait_for_room_in_the_queue(client):
+    await client.storage.update_state((CHANNEL_ID, 10, None, 1, None))
+    client.skip_updates = False
+    client.max_queued_updates = 2
+    client.answer = lambda query: channel_difference(30, *range(1, 21))
+    received, sizes = [], []
+
+    async def on_message(_, message):
+        # Without the None for each worker that stop() puts there
+        sizes.append(sum(item is not None for item in client.dispatcher.updates_queue._queue))
+        await asyncio.sleep(0)
+        received.append(message.id)
+
+    client.add_handler(MessageHandler(on_message))
+
+    # Telegram keeps these, so none of them has to be dropped
+    await asyncio.wait_for(client.dispatcher.start(), 10)
+    await client.dispatcher.stop()
+
+    assert sorted(received) == list(range(1, 21))
+    assert max(sizes) <= 2
+
+
+@pytest.mark.asyncio
+async def test_recovering_without_workers_does_not_wait_forever(client):
+    await client.storage.update_state((CHANNEL_ID, 10, None, 1, None))
+    client.max_queued_updates = 2
+    client.answer = lambda query: channel_difference(30, 1, 2, 3)
+
+    # E.g. with no_updates: nothing would ever make room
+    await asyncio.wait_for(client.recover_gaps(), 1)
+
+    assert client.received() == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_the_client_stops_with_a_full_queue(client):
+    client.max_queued_updates = 1
+    release = asyncio.Event()
+
+    async def on_message(_, message):
+        await release.wait()
+
+    client.add_handler(MessageHandler(on_message))
+    await client.dispatcher.start()
+    await client.handle_updates(wire(updates(*(new_private_message(i, 10 + i) for i in range(1, 99)))))
+    stopping = asyncio.create_task(client.dispatcher.stop())
+    await asyncio.sleep(0.01)
+    release.set()
+
+    await asyncio.wait_for(stopping, 5)
+
+
+def test_the_size_of_the_queue_is_checked():
+    with pytest.raises(ValueError, match="max_queued_updates"):
+        pyrogram.Client("test", in_memory=True, max_queued_updates=0)

@@ -418,6 +418,31 @@ async def invoke_until_done(client: "pyrogram.Client", query: "raw.core.TLObject
         offset = r.offset
 
 
+async def get_input_saved_star_gift(client: "pyrogram.Client", owned_gift_id: str) -> "raw.base.InputSavedStarGift":
+    """The gift with this id: a message id, "chatID_savedID" for the gift of a channel, or the link of an upgraded gift"""
+    if not isinstance(owned_gift_id, str):
+        raise ValueError(f"A gift id has to be str, but {type(owned_gift_id)} was provided")
+
+    channel_gift = re.fullmatch(r"(-\d+)_(\d+)", owned_gift_id)
+    upgraded_gift = client.UPGRADED_GIFT_RE.match(owned_gift_id)
+
+    if channel_gift:
+        return raw.types.InputSavedStarGiftChat(
+            # As a number: text is looked up as a username or phone number
+            peer=await client.resolve_peer(int(channel_gift.group(1))),
+            saved_id=int(channel_gift.group(2))
+        )
+
+    if upgraded_gift:
+        return raw.types.InputSavedStarGiftSlug(slug=upgraded_gift.group(1))
+
+    # int() alone ignores underscores, which made another gift's id of "12_34"
+    if re.fullmatch(r"\d+", owned_gift_id):
+        return raw.types.InputSavedStarGiftUser(msg_id=int(owned_gift_id))
+
+    raise ValueError(f'"{owned_gift_id}" is not a gift id: pass a message id, "chatID_savedID" or a gift link')
+
+
 async def pay_stars_invoice(
     client: "pyrogram.Client",
     invoice: "raw.base.InputInvoice",
@@ -506,6 +531,20 @@ def sanitize_file_name(file_name: str) -> str:
         return ""
 
     return file_name
+
+
+def get_file_name(file: Any, default: Optional[str] = None) -> Optional[str]:
+    """The name of a file object without its folder, *default* if it has none.
+
+    The name of a file opened from disk is the path it was opened with, which tells others e.g. the user's name.
+    """
+    name = getattr(file, "name", None)
+
+    # The name of a file opened by its descriptor is a number
+    if not isinstance(name, (str, bytes, os.PathLike)):
+        return default
+
+    return os.path.basename(os.fsdecode(name)) or default
 
 
 def reserve_free_file_path(file_path: str) -> str:

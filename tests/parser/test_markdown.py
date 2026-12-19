@@ -100,3 +100,12 @@ def test_markdown_unparse_entity_that_splits_an_emoji(text, spans, expected):
 
     assert Markdown.unparse(text, entities) == expected
     assert [(e.offset, e.length) for e in entities] == [span[1:] for span in spans]
+
+
+@pytest.mark.asyncio
+async def test_a_markdown_image_is_not_a_custom_emoji():
+    # ValueError: "![...](...)" is an image elsewhere, e.g. in text written by an AI model, and nothing was sent
+    result = await Markdown(None).parse("**a** ![cat](https://example.com/cat.png) b")
+
+    assert result["message"] == "a cat b"
+    assert result["entities"] == [raw.types.MessageEntityBold(offset=0, length=1)]
