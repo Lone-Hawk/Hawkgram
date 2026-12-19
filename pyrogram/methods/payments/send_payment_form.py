@@ -31,7 +31,8 @@ class SendPaymentForm:
         chat_id: Union[int, str] = None,
         message_id: int = None,
         invoice_link: str = None,
-        max_star_count: Optional[int] = None
+        max_star_count: Optional[int] = None,
+        allow_subscription: bool = False
     ) -> List[Union["types.Photo", "types.Video"]]:
         """Pay an invoice.
 
@@ -57,6 +58,11 @@ class SendPaymentForm:
                 :meth:`~pyrogram.Client.get_payment_form`. If the invoice costs more, or isn't in Stars, ``ValueError``
                 is raised and nothing is paid. Without it nothing is paid either, and the ``ValueError`` says the
                 current price.
+
+            allow_subscription (``bool``, *optional*):
+                Pass True to agree to an invoice that starts a subscription: Telegram then takes the same price again
+                every period, until the subscription is cancelled. By default, ``ValueError`` says the price and the
+                period, and nothing is paid.
 
         Returns:
             List of :obj:`~pyrogram.types.Photo` | :obj:`~pyrogram.types.Video`: On success, the list of bought photos and videos is returned.
@@ -94,7 +100,7 @@ class SendPaymentForm:
             )
 
         # The price in the payment form used to be paid whatever it was, e.g. for an invoice link a user had sent
-        r = await utils.pay_stars_invoice(self, invoice, max_star_count)
+        r = await utils.pay_stars_invoice(self, invoice, max_star_count, allow_subscription=allow_subscription)
         # TODO: Add support for regular invoices (credentials)
 
         # The stars are spent at this point: an error below would make a caller retry the "failed" call and pay again.

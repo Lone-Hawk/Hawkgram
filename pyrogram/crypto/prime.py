@@ -40,7 +40,16 @@ def gcd(a: int, b: int) -> int:
     return a
 
 
+# Two 32-bit primes take about 2 ** 17 steps to find, and never anywhere near this many
+MAX_STEPS = 2 ** 21
+
+
 def decompose(pq: int) -> int:
+    """Find a factor of the product of two 32-bit primes.
+
+    Raises ValueError for other numbers that would take too long: pq comes from the network before anything is
+    authenticated, and a big prime would take hours.
+    """
     # https://comeoncodeon.wordpress.com/2010/09/18/pollard-rho-brent-integer-factorization/
     if pq % 2 == 0:
         return 2
@@ -50,6 +59,10 @@ def decompose(pq: int) -> int:
     x = ys = 0
 
     while g == 1:
+        # 2 * r - 1 steps were made so far, and up to 2 * r more follow
+        if r > MAX_STEPS // 4:
+            raise ValueError("pq isn't the product of two 32-bit primes")
+
         x = y
 
         for _ in range(r):

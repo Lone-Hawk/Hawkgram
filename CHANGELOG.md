@@ -5,6 +5,22 @@ What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrof
 
 ## Unreleased
 
+- **Restricting a member to text messages works.** `ChatPermissions(can_send_messages=True)`, the example in the docs,
+  denied nothing, and even lifted restrictions the member already had. `can_send_messages=False` still allowed photos,
+  stickers, files and links. Media you don't mention is now denied in both cases. A single right that you deny, such as
+  stickers, is also denied when you allow media as a whole. The `ChatPermissions` object you pass is no longer changed.
+- **Subscriptions are only paid when you agree to them.** `send_payment_form` checked the price against
+  `max_star_count`, but not whether Telegram would take it again every month. Such an invoice now raises `ValueError`
+  with the price and the period, unless you pass `allow_subscription=True`.
+- **Stopping the client works while a conversation is open.** `stop()` and `restart()` waited forever for an `ask` or
+  `listen` that nobody could answer any more. Such handlers are now cancelled: they get an `asyncio.CancelledError`,
+  so their `finally` blocks run. Handlers that are doing something get 30 seconds to finish. A handler can also stop
+  the client itself.
+- **Made-up data can't freeze the client while it connects.** Someone between you and Telegram, such as the owner of a
+  proxy, could use up all memory or keep the program busy for hours with one small packet during the key exchange.
+  Such data is now refused.
+- **Releases are built with fixed tools, after the tests pass.** The newest version of each build tool used to be
+  installed at that moment. Now only known files are, checked by their hashes.
 - **Bots can upload files in rich messages.** Since 1.7.0, a photo, video or other file given as a path, URL or file
   object failed for bots with `PEER_ID_INVALID`; only file_ids worked. Files are now uploaded for the chat the message
   goes to.

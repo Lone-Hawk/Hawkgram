@@ -22,6 +22,7 @@ import asyncio
 import os
 import random
 import stat
+import struct
 import threading
 import time
 from hashlib import sha1, sha256
@@ -32,11 +33,12 @@ import pytest
 
 import pyrogram
 from pyrogram import enums, raw, types, utils
+from pyrogram.connection.transport import TCPFull, TCPIntermediate
 from pyrogram.crypto import aes, mtproto, prime, rsa
 from pyrogram.errors import RPCError, SecurityCheckMismatch, UnknownError, rpc_error
 from pyrogram.file_id import FileId, FileType, FileUniqueId, FileUniqueType
 from pyrogram.parser.parser import Parser
-from pyrogram.raw.core import Bytes, TLObject
+from pyrogram.raw.core import Bytes, GzipPacked, TLObject
 from pyrogram.session.auth import Auth
 from pyrogram.session.internals import MsgId
 from pyrogram.storage import FileStorage
@@ -975,6 +977,11 @@ class FakeTelegramServer:
         return bytes(20) + self.respond(self.received[-1]).write()
 
     def respond(self, request):
+        if isinstance(request, raw.functions.ReqPqMulti) and self.mode == "prime_pq":
+            # The biggest prime below 2^64
+            return T.ResPQ(nonce=request.nonce, server_nonce=1, pq=(2 ** 64 - 59).to_bytes(8, "big"),
+                           server_public_key_fingerprints=[self.FINGERPRINT])
+
         if isinstance(request, raw.functions.ReqPqMulti):
             self.nonce = request.nonce
             self.server_nonce = int.from_bytes(os.urandom(16), "little", signed=True)
@@ -1132,3 +1139,95 @@ async def test_oversized_pq_is_rejected_instead_of_factorized(fake_server_auth):
 
     with pytest.raises(SecurityCheckMismatch):
         await asyncio.wait_for(auth.create(), timeout=10)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Data that isn't authenticated yet, or is bigger than it can be
+# ---------------------------------------------------------------------------------------------------------------
+
+def answer(body: bytes) -> BytesIO:
+    """An answer during the key exchange, which anyone on the network path can make up"""
+    return BytesIO(bytes(20) + body)
+
+
+VECTOR = (0x1cb5c415).to_bytes(4, "little")
+RES_PQ = T.ResPQ.ID.to_bytes(4, "little") + bytes(32) + b"\x01\x0f\0\0" + VECTOR
+
+
+@pytest.mark.parametrize("count", [1, 1_000_000, 2 ** 31 - 1, 2 ** 32 - 1], ids=["one", "million", "max", "negative"])
+def test_vector_with_more_items_than_data_is_refused(count):
+    # A 68-byte packet made a list of as many items as it said, up to two billion
+    with pytest.raises(ValueError, match="vector"):
+        Auth.unpack(answer(RES_PQ + count.to_bytes(4, "little")), T.ResPQ)
+
+
+def test_vectors_are_read_up_to_their_last_item():
+    fingerprints = [1, -2, 3]
+    body = T.ResPQ(nonce=1, server_nonce=2, pq=b"\x0f", server_public_key_fingerprints=fingerprints).write()
+    bare = VECTOR + (2).to_bytes(4, "little") + bytes(8)
+
+    assert Auth.unpack(answer(body), T.ResPQ).server_public_key_fingerprints == fingerprints
+    assert TLObject.read(BytesIO(bare)) == [0, 0]
+
+
+def test_only_the_expected_answer_is_read_during_the_key_exchange():
+    packed = GzipPacked(T.ResPQ(nonce=1, server_nonce=2, pq=b"\x0f", server_public_key_fingerprints=[])).write()
+
+    for body in (packed, T.Pong(msg_id=1, ping_id=1).write(), b""):
+        with pytest.raises(SecurityCheckMismatch):
+            Auth.unpack(answer(body), T.ResPQ)
+
+
+def test_compressed_data_is_limited(monkeypatch):
+    monkeypatch.setattr(GzipPacked, "MAX_SIZE", 1000)
+
+    def packed(size):
+        return BytesIO(GzipPacked(T.DataJSON(data="x" * size)).write())
+
+    assert len(TLObject.read(packed(900)).data) == 900
+
+    # A few KB could unpack to gigabytes
+    with pytest.raises(ValueError, match="compressed"):
+        TLObject.read(packed(2000))
+
+
+@pytest.mark.asyncio
+async def test_pq_that_is_not_two_small_primes_does_not_stop_the_client(fake_server_auth, monkeypatch):
+    auth, server = fake_server_auth("prime_pq")
+    ticks = []
+
+    async def tick():
+        while True:
+            ticks.append(time.perf_counter())
+            await asyncio.sleep(0.01)
+
+    ticking = asyncio.create_task(tick())
+    start = time.perf_counter()
+
+    # Looking for the factors of a big prime took hours, in which nothing else in the process ran
+    with pytest.raises(SecurityCheckMismatch):
+        await asyncio.wait_for(auth.create(), 30)
+
+    ticking.cancel()
+    assert time.perf_counter() - start < 20
+    assert max(b - a for a, b in zip(ticks, ticks[1:])) < 1
+
+
+def test_pq_of_two_32_bit_primes_is_always_factorized():
+    p, q = 4294967279, 4294967291
+
+    for _ in range(20):
+        assert prime.decompose(p * q) in (p, q)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("transport, header", [
+    (TCPIntermediate, struct.pack("<i", 2 ** 31 - 1)), (TCPIntermediate, struct.pack("<i", -5)),
+    (TCPFull, struct.pack("<I", 2 ** 32 - 1)), (TCPFull, struct.pack("<I", 4)),
+], ids=["intermediate-big", "intermediate-negative", "full-big", "full-small"])
+async def test_packets_of_an_impossible_length_end_the_connection(transport, header):
+    connection = transport(ipv6=False, proxy=None)
+    connection.reader = asyncio.StreamReader()
+    connection.reader.feed_data(header + bytes(64))
+
+    assert await asyncio.wait_for(connection.recv(), 1) is None

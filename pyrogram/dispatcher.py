@@ -85,6 +85,9 @@ log = logging.getLogger(__name__)
 
 
 class Dispatcher:
+    # Seconds that stop() gives to handlers that are still doing something
+    STOP_TIMEOUT = 30
+
     NEW_MESSAGE_UPDATES = (UpdateNewMessage, UpdateNewChannelMessage, UpdateNewScheduledMessage)
     NEW_BOT_BUSINESS_MESSAGE_UPDATES = (UpdateBotNewBusinessMessage,)
     EDIT_MESSAGE_UPDATES = (UpdateEditMessage, UpdateEditChannelMessage)
@@ -125,6 +128,8 @@ class Dispatcher:
         self.locks_list = []
         # Workers that aren't needed any more: as many as this leave once they have handled an update
         self.spare_workers = 0
+        # Workers whose handler waits for an answer (see pyrogram.waiting)
+        self.waiting_workers = set()
         self.is_stopping = False
         self.error_handlers = []
 
@@ -367,13 +372,24 @@ class Dispatcher:
         if not self.client.no_updates:
             # From here on no worker is added, and each one leaves only when it takes its None
             self.is_stopping = True
-            workers = list(self.handler_worker_tasks)
+            handling = current_handling.get()
+            workers = set(self.handler_worker_tasks)
+
+            # A handler can stop the client: its worker can't be waited for, and leaves after the handler
+            if handling is not None and not handling.is_done:
+                workers.discard(handling.worker)
 
             for _ in workers:
                 self.updates_queue.put_nowait(None)
 
-            for i in workers:
-                await i
+            await self._wait_for_workers(workers)
+
+            # Workers that were cancelled didn't take theirs, which would end one after the next start
+            updates = [self.updates_queue.get_nowait() for _ in range(self.updates_queue.qsize())]
+
+            for update in updates:
+                if update is not None:
+                    self.updates_queue.put_nowait(update)
 
             self.is_stopping = False
             self.spare_workers = 0
@@ -385,6 +401,29 @@ class Dispatcher:
             self.error_handlers.clear()
 
             log.info("Stopped %s HandlerTasks", self.client.workers)
+
+    async def _wait_for_workers(self, workers: set):
+        """Wait until the workers have handled what is left in the queue, and end those that only wait for an answer"""
+        deadline = self.loop.time() + self.STOP_TIMEOUT
+
+        while workers:
+            # When no other worker is left, nobody can give them their answer: stop() used to wait for it forever
+            if workers <= self.waiting_workers:
+                for worker in workers:
+                    worker.cancel()
+
+            # Handlers can start and stop waiting at any time, so this looks again after a moment
+            _, workers = await asyncio.wait(workers, timeout=0.1)
+
+            if workers and self.loop.time() > deadline:
+                log.warning("Cancelling %s handlers that are still running after %s seconds",
+                            len(workers), self.STOP_TIMEOUT)
+
+                for worker in workers:
+                    worker.cancel()
+
+                await asyncio.wait(workers, timeout=5)
+                return
 
     def add_worker(self):
         lock = asyncio.Lock()
@@ -485,6 +524,10 @@ class Dispatcher:
                 log.exception(e)
             finally:
                 self.updates_queue.task_done()
+
+            # The handler stopped the client, and may have started it again with new workers
+            if asyncio.current_task() not in self.handler_worker_tasks:
+                break
 
             if self.spare_workers and not self.is_stopping:
                 self.spare_workers -= 1

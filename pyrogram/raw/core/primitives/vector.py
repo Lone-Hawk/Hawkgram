@@ -18,7 +18,7 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
-from io import BytesIO
+from io import SEEK_END, BytesIO
 from typing import cast, Union, Any
 
 from .bool import BoolFalse, BoolTrue, Bool
@@ -60,6 +60,15 @@ class Vector(bytes, TLObject):
     @classmethod
     def read(cls, data: BytesIO, t: Any = None, *args: Any) -> List:
         count = Int.read(data)
+
+        # Every item takes 4 bytes or more. A count that can't be right used to be believed: reading past the end
+        # gives zeros, so a tiny packet could make a list of two billion items
+        position = data.tell()
+        left = data.seek(0, SEEK_END) - position
+        data.seek(position)
+
+        if not 0 <= count <= left // 4:
+            raise ValueError(f"A vector of {count} items can't be in {left} bytes")
 
         if t:
             return List(t.read(data) for _ in range(count))

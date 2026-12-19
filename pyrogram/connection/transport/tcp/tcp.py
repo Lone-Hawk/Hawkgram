@@ -45,6 +45,9 @@ class Proxy(TypedDict):
 
 class TCP:
     TIMEOUT = 10
+    # What the abridged transport can announce, and far more than any packet has. The length is read before anything is
+    # authenticated
+    MAX_PACKET_SIZE = 64 * 1024 * 1024
 
     def __init__(self, ipv6: bool, proxy: Proxy) -> None:
         self.ipv6 = ipv6

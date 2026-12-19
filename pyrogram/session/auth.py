@@ -24,7 +24,7 @@ import time
 from hashlib import sha1
 from io import BytesIO
 from os import urandom
-from typing import Optional
+from typing import Optional, Type
 
 import pyrogram
 from pyrogram import raw
@@ -32,6 +32,7 @@ from pyrogram.connection import Connection
 from pyrogram.crypto import aes, rsa, prime
 from pyrogram.errors import SecurityCheckMismatch
 from pyrogram.raw.core import TLObject, Long, Int
+from pyrogram.utils import run_sync
 from .internals import MsgId
 
 log = logging.getLogger(__name__)
@@ -66,20 +67,35 @@ class Auth:
         )
 
     @staticmethod
-    def unpack(b: BytesIO):
+    def unpack(b: BytesIO, *expected: Type[TLObject]):
+        """Read an answer, which has to be of one of the *expected* types.
+
+        Nothing is authenticated yet, so anyone on the network path can answer: nothing else is even parsed, e.g.
+        compressed data.
+        """
         b.seek(20)  # Skip auth_key_id (8), message_id (8) and message_length (4)
+        constructor = Int.read(b, signed=False)
+
+        SecurityCheckMismatch.check(
+            constructor in [i.ID for i in expected], "the answer is of an expected type"
+        )
+        b.seek(20)
+
         return TLObject.read(b)
 
-    async def invoke(self, data: TLObject):
+    async def invoke(self, data: TLObject, *expected: Type[TLObject]):
         data = self.pack(data)
         await self.connection.send(data)
         response = await self.connection.recv()
 
+        if response is None:
+            raise ConnectionError("The connection was closed")
+
         # A 4-byte packet is a transport error code instead of an answer, e.g. -404 for rejected data
-        if response is not None and len(response) == 4:
+        if len(response) == 4:
             raise ConnectionError(f"Server sent transport error: {Int.read(BytesIO(response))}")
 
-        return self.unpack(BytesIO(response))
+        return self.unpack(BytesIO(response), *expected)
 
     async def create(self):
         """
@@ -109,7 +125,7 @@ class Auth:
                 # Step 1; Step 2
                 nonce = int.from_bytes(urandom(16), "little", signed=True)
                 log.debug("Send req_pq: %s", nonce)
-                res_pq = await self.invoke(raw.functions.ReqPqMulti(nonce=nonce))
+                res_pq = await self.invoke(raw.functions.ReqPqMulti(nonce=nonce), raw.types.ResPQ)
                 log.debug("Got ResPq: %s", res_pq.server_nonce)
                 log.debug("Server public key fingerprints: %s", res_pq.server_public_key_fingerprints)
 
@@ -129,7 +145,13 @@ class Auth:
                 SecurityCheckMismatch.check(1 < pq < 2 ** 64, "1 < pq < 2 ** 64")
                 log.debug("Start PQ factorization: %s", pq)
                 start = time.time()
-                g = prime.decompose(pq)
+                # In a thread, not to stop everything else meanwhile
+
+                try:
+                    g = await run_sync(prime.decompose, pq)
+                except ValueError as e:
+                    raise SecurityCheckMismatch(str(e))
+
                 p, q = sorted((g, pq // g))  # p < q
                 SecurityCheckMismatch.check(1 < p and p * q == pq, "1 < p and p * q == pq")
                 log.debug("Done PQ factorization (%ss): %s %s", round(time.time() - start, 3), p, q)
@@ -167,7 +189,8 @@ class Auth:
                         q=q.to_bytes(4, "big"),
                         public_key_fingerprint=public_key_fingerprint,
                         encrypted_data=encrypted_data
-                    )
+                    ),
+                    raw.types.ServerDHParamsOk, raw.types.ServerDHParamsFail
                 )
 
                 SecurityCheckMismatch.check(
@@ -275,7 +298,8 @@ class Auth:
                         nonce=nonce,
                         server_nonce=server_nonce,
                         encrypted_data=encrypted_data
-                    )
+                    ),
+                    raw.types.DhGenOk, raw.types.DhGenRetry, raw.types.DhGenFail
                 )
 
                 # Step 7; Step 8

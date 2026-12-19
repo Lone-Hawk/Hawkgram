@@ -422,13 +422,15 @@ async def pay_stars_invoice(
     client: "pyrogram.Client",
     invoice: "raw.base.InputInvoice",
     max_star_count: Optional[int],
-    business_connection_id: Optional[str] = None
+    business_connection_id: Optional[str] = None,
+    allow_subscription: bool = False
 ) -> "raw.base.payments.PaymentResult":
     """Pay an invoice in Telegram Stars, unless it costs more than *max_star_count*.
 
     The caller decides how much may be spent, and the price in the payment form (which can change at any time, e.g. a
     resale price) is checked before anything is paid. With no *max_star_count*, nothing is paid and the error says
-    the price. With *business_connection_id*, both requests are made on behalf of that business account. Returns the
+    the price. An invoice that starts a subscription, which costs the same again every period, is only paid with
+    *allow_subscription*. With *business_connection_id*, both requests are made on behalf of that business account. Returns the
     result of the payment.
     """
     def on_behalf(query):
@@ -453,6 +455,13 @@ async def pay_stars_invoice(
     if star_count > max_star_count:
         raise ValueError(
             f"This costs {star_count} Telegram Stars, more than max_star_count ({max_star_count}): nothing was paid"
+        )
+
+    if form_invoice.subscription_period and not allow_subscription:
+        raise ValueError(
+            f"This is a subscription that costs {star_count} Telegram Stars every "
+            f"{form_invoice.subscription_period / 86400:g} days: pass allow_subscription=True to agree to it. "
+            f"Nothing was paid"
         )
 
     return await client.invoke(on_behalf(raw.functions.payments.SendStarsForm(form_id=form.form_id, invoice=invoice)))

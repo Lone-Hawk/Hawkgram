@@ -51,7 +51,13 @@ class TCPFull(TCP):
         if length is None:
             return None
 
-        packet = await super().recv(unpack("<I", length)[0] - 4)
+        size, = unpack("<I", length)
+
+        # 12: the length itself, the sequence number and the checksum
+        if not 12 <= size <= self.MAX_PACKET_SIZE:
+            return None
+
+        packet = await super().recv(size - 4)
 
         if packet is None:
             return None

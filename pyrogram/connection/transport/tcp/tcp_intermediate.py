@@ -44,4 +44,9 @@ class TCPIntermediate(TCP):
         if length is None:
             return None
 
-        return await super().recv(unpack("<i", length)[0])
+        length, = unpack("<I", length)
+
+        if length > self.MAX_PACKET_SIZE:
+            return None
+
+        return await super().recv(length)

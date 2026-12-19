@@ -1,0 +1,3 @@
+# What a release is built with. build.txt locks it: after a change here, run in this folder, with Python 3.14
+#     pip-compile --generate-hashes --strip-extras build.in
+hatchling

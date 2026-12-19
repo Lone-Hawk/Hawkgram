@@ -18,9 +18,10 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
-from gzip import compress, decompress
+from gzip import compress
 from io import BytesIO
 from typing import cast, Any
+from zlib import MAX_WBITS, decompressobj
 
 from .primitives.bytes import Bytes
 from .primitives.int import Int
@@ -34,19 +35,22 @@ class GzipPacked(TLObject):
 
     QUALNAME = "GzipPacked"
 
+    # Far more than any answer takes. A few KB of compressed data can unpack to gigabytes
+    MAX_SIZE = 64 * 1024 * 1024
+
     def __init__(self, packed_data: TLObject):
         self.packed_data = packed_data
 
     @staticmethod
     def read(data: BytesIO, *args: Any) -> "GzipPacked":
+        decompressor = decompressobj(MAX_WBITS | 16)  # 16: with a gzip header
+        unpacked = decompressor.decompress(Bytes.read(data), GzipPacked.MAX_SIZE)
+
+        if not decompressor.eof:
+            raise ValueError("The compressed data is incomplete or too big")
+
         # Return the Object itself instead of a GzipPacked wrapping it
-        return cast(GzipPacked, TLObject.read(
-            BytesIO(
-                decompress(
-                    Bytes.read(data)
-                )
-            )
-        ))
+        return cast(GzipPacked, TLObject.read(BytesIO(unpacked)))
 
     def write(self, *args: Any) -> bytes:
         b = BytesIO()

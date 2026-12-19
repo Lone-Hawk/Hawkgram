@@ -24,6 +24,7 @@ import pytest
 import pytest_asyncio
 
 from pyrogram import filters, raw
+from pyrogram.dispatcher import Dispatcher
 from pyrogram.handlers import MessageHandler
 from .test_layer_229 import FakeClient, raw_user, wire
 
@@ -228,18 +229,85 @@ async def test_only_the_set_number_of_workers_is_left_after_conversations(bot):
 
 
 @pytest.mark.asyncio
-async def test_the_bot_stops_after_a_conversation_that_ends_while_it_stops(bot):
-    async def ask(bot, message):
+@pytest.mark.parametrize("ask", [message_ask, client_ask, ask_in_a_task])
+async def test_the_bot_stops_with_open_conversations(bot, ask):
+    async def ask_and_clean_up(bot, message):
         try:
-            return (await message.ask("Your name?", timeout=0.2)).text
-        except asyncio.TimeoutError:
-            return "nothing"
+            return await ask(bot, message)
+        finally:
+            await asyncio.sleep(0.02)
+            bot.seen.append(f"{message.from_user.id} cleaned up")
 
-    await start_with_questions(bot, ask, USERS)
+    await start_with_questions(bot, ask_and_clean_up, USERS)
+
+    # Nobody was left to get the answers, so stop() waited for them forever
+    await asyncio.wait_for(bot.dispatcher.stop(), 1)
+
+    assert sorted(bot.seen) == [f"{user_id} cleaned up" for user_id in USERS]
+    assert bot.dispatcher.updates_queue.empty()
+
+    # The client can be started again
+    bot.seen.clear()
+    await start_with_questions(bot, ask, [11])
+    await answer_questions(bot, [11])
+    await asyncio.wait_for(bot.dispatcher.stop(), 1)
+
+
+@pytest.mark.asyncio
+async def test_answers_that_came_before_the_stop_are_still_given(bot):
+    await start_with_questions(bot, message_ask, [11, 12])
+
+    bot.receive(11, "Ann")
+    await asyncio.wait_for(bot.dispatcher.stop(), 1)
+
+    assert bot.seen == ["11 said Ann"]
+
+
+async def start_with_work(bot, work):
+    bot.add_handler(MessageHandler(work, filters.regex("^work")))
+    await bot.dispatcher.start()
+    bot.receive(11, "work")
+    await asyncio.sleep(0.05)
+
+
+@pytest.mark.asyncio
+async def test_stopping_waits_for_handlers_that_do_something(bot):
+    async def work(_, message):
+        await asyncio.sleep(0.3)
+        bot.seen.append("done")
+
+    await start_with_work(bot, work)
     await asyncio.wait_for(bot.dispatcher.stop(), 2)
 
-    assert sorted(bot.seen) == [f"{user_id} said nothing" for user_id in USERS]
-    assert bot.dispatcher.updates_queue.empty()
+    assert bot.seen == ["done"]
+
+
+@pytest.mark.asyncio
+async def test_stopping_does_not_wait_forever_for_a_handler(bot, monkeypatch, caplog):
+    monkeypatch.setattr(Dispatcher, "STOP_TIMEOUT", 0.2, raising=False)
+
+    async def work(_, message):
+        await asyncio.sleep(3600)
+
+    await start_with_work(bot, work)
+    await asyncio.wait_for(bot.dispatcher.stop(), 2)
+
+    assert "still running" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_handler_can_stop_the_bot(bot):
+    async def work(_, message):
+        await bot.dispatcher.stop()
+        bot.seen.append("stopped")
+
+    await start_with_work(bot, work)
+    # It waited for itself
+    await bot.until_seen("stopped")
+    await asyncio.sleep(0.05)
+
+    # Its worker left as well: only the fixture's own tasks remain
+    assert len(asyncio.all_tasks()) == 1
 
 
 @pytest.mark.asyncio

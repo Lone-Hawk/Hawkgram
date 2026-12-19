@@ -31,6 +31,7 @@ class Handling:
 
     def __init__(self, dispatcher, lock: asyncio.Lock):
         self.dispatcher = dispatcher
+        self.worker = asyncio.current_task()
         # Held by the worker while it handles the update: handlers are only added or removed when all locks are free
         self.lock = lock
         self.has_lock = True
@@ -45,6 +46,8 @@ class Handling:
         if self.waits > 1:
             return
 
+        self.dispatcher.waiting_workers.add(self.worker)
+
         # Adding a handler must not have to wait for the conversation to end
         if self.has_lock:
             self.has_lock = False
@@ -55,11 +58,14 @@ class Handling:
     def stop_waiting(self):
         self.waits -= 1
 
-        if not self.waits:
+        # One that a handler left behind may end while its worker handles, and waits for, something else
+        if not self.waits and not self.is_done:
+            self.dispatcher.waiting_workers.discard(self.worker)
             self.dismiss_stand_in()
 
     def finish(self):
         self.is_done = True
+        self.dispatcher.waiting_workers.discard(self.worker)
         # Tasks the handler left behind may still be waiting, but its worker is free again
         self.dismiss_stand_in()
 

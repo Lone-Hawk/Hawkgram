@@ -22,6 +22,30 @@ from pyrogram import raw
 from ..object import Object
 
 
+# Permission -> the right that denies it, for those that can_send_media_messages stands for...
+MEDIA_PERMISSIONS = {
+    "can_add_web_page_previews": "embed_links",
+    "can_send_polls": "send_polls",
+    "can_send_audios": "send_audios",
+    "can_send_docs": "send_docs",
+    "can_send_games": "send_games",
+    "can_send_gifs": "send_gifs",
+    "can_send_inline": "send_inline",
+    "can_send_photos": "send_photos",
+    "can_send_roundvideos": "send_roundvideos",
+    "can_send_stickers": "send_stickers",
+    "can_send_videos": "send_videos",
+    "can_send_voices": "send_voices",
+}
+# ...and for those that only stand for themselves
+SINGLE_PERMISSIONS = {
+    "can_change_info": "change_info",
+    "can_invite_users": "invite_users",
+    "can_pin_messages": "pin_messages",
+    "can_manage_topics": "manage_topics",
+}
+
+
 class ChatPermissions(Object):
     """Describes actions that a non-administrator user is allowed to take in a chat.
 
@@ -31,10 +55,12 @@ class ChatPermissions(Object):
 
         can_send_messages (``bool``, *optional*):
             True, if the user is allowed to send text messages, contacts, locations and venues.
+            False also denies all kinds of media that aren't allowed one by one.
 
         can_send_media_messages (``bool``, *optional*):
             True, if the user is allowed to send audios, documents, photos, videos, video notes and voice notes.
             Implies *can_send_messages*.
+            True allows all kinds of media that aren't denied one by one, False denies all of them.
 
         can_send_polls (``bool``, *optional*):
             True, if the user is allowed to send polls.
@@ -162,6 +188,64 @@ class ChatPermissions(Object):
             and can_send_voices is None
         ):
             self.all_perms = False
+
+    def _write(
+        self,
+        until_date: int = 0,
+        chat_permissions: "ChatPermissions" = None,
+        is_member: bool = False
+    ) -> "raw.types.ChatBannedRights":
+        """Write the rights that are denied.
+
+        What isn't given stays as in *chat_permissions*, those of everyone in the chat. A member (*is_member*) who is
+        only allowed to send messages is restricted to text: like the rest, media used to be taken from the chat,
+        where it's usually allowed. That denied nothing, and such a request lifts all restrictions of a member.
+        """
+        if self.all_perms is not None:
+            denied = not self.all_perms
+
+            return raw.types.ChatBannedRights(
+                until_date=until_date,
+                send_messages=denied,
+                send_media=denied,
+                send_polls=denied,
+                embed_links=denied,
+                change_info=denied,
+                invite_users=denied,
+                pin_messages=denied,
+                manage_topics=denied,
+                send_inline=denied
+            )
+
+        media = self.can_send_media_messages
+
+        if media is None and (self.can_send_messages is False or (self.can_send_messages and is_member)):
+            media = False
+
+        rights = {}
+
+        for permission, right in MEDIA_PERMISSIONS.items():
+            allowed = getattr(self, permission)
+
+            if self.can_send_media_messages is False:
+                allowed = False
+            elif allowed is None:
+                allowed = media if media is not None else getattr(chat_permissions, permission, None)
+
+            rights[right] = not allowed
+
+        for permission, right in SINGLE_PERMISSIONS.items():
+            allowed = getattr(self, permission)
+            rights[right] = not (allowed if allowed is not None else getattr(chat_permissions, permission, None))
+
+        text = self.can_send_plain
+
+        if self.can_send_messages is False:
+            text = False
+        elif text is None:
+            text = self.can_send_messages or getattr(chat_permissions, "can_send_plain", None)
+
+        return raw.types.ChatBannedRights(until_date=until_date, send_plain=not text, **rights)
 
     @staticmethod
     def _parse(denied_permissions: "raw.base.ChatBannedRights") -> "ChatPermissions":

@@ -6,3 +6,15 @@ updates:
       interval: "daily"
       time: "22:00"
     open-pull-requests-limit: 10
+
+  # The tools a release is built with
+  - package-ecosystem: "pip"
+    directory: "/.github/requirements"
+    schedule:
+      interval: "weekly"
+
+  # Actions are pinned to commits, so they get no fixes without this
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

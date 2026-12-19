@@ -1109,3 +1109,158 @@ async def test_members_of_basic_groups_can_be_promoted(client, privileges, is_ad
     assert isinstance(request, raw.functions.messages.EditChatAdmin)
     assert request.chat_id == 55 and request.is_admin is is_admin
     assert isinstance(request.user_id, T.InputUser) and request.user_id.user_id == USER_ID
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Restricting members and chats
+# ---------------------------------------------------------------------------------------------------------------
+
+MEDIA_RIGHTS = {"embed_links", "send_audios", "send_docs", "send_games", "send_gifs", "send_inline", "send_photos",
+                "send_polls", "send_roundvideos", "send_stickers", "send_videos", "send_voices"}
+OTHER_RIGHTS = {"change_info", "invite_users", "pin_messages", "manage_topics"}
+
+
+async def denied_rights(client, method, permissions, **chat_denies):
+    """What a restriction denies in a chat that denies *chat_denies* to everyone"""
+    chat = T.Channel(id=CHANNEL_RAW_ID, access_hash=9, title="Chat", photo=T.ChatPhotoEmpty(), date=1, megagroup=True,
+                     default_banned_rights=T.ChatBannedRights(until_date=0, **chat_denies))
+    client.responses = [T.messages.ChatFull(
+        full_chat=T.ChannelFull(
+            id=CHANNEL_RAW_ID, about="", read_inbox_max_id=0, read_outbox_max_id=0, unread_count=0,
+            chat_photo=T.PhotoEmpty(id=0), notify_settings=T.PeerNotifySettings(), bot_info=[], pts=1
+        ), chats=[chat], users=[]
+    )] if permissions.all_perms is None else []
+    client.responses.append(updates(chats=[chat]))
+
+    if method == "member":
+        await client.restrict_chat_member(CHANNEL_ID, USER_ID, permissions)
+    else:
+        await client.set_chat_permissions(CHANNEL_ID, permissions)
+
+    rights = client.requests[-1].banned_rights
+    return {name for name in rights.__slots__ if getattr(rights, name) is True}
+
+
+@pytest.mark.asyncio
+async def test_a_member_restricted_to_text_can_only_send_text(client):
+    # The example in the docs. It denied nothing: such a request lifts every restriction the user had
+    permissions = types.ChatPermissions(can_send_messages=True)
+
+    assert await denied_rights(client, "member", permissions) == MEDIA_RIGHTS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["member", "chat"])
+async def test_without_messages_nothing_can_be_sent(client, method):
+    # Photos, stickers, files and links stayed allowed
+    permissions = types.ChatPermissions(can_send_messages=False)
+
+    assert await denied_rights(client, method, permissions) == MEDIA_RIGHTS | {"send_plain"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["member", "chat"])
+async def test_a_single_right_is_denied_among_allowed_media(client, method):
+    permissions = types.ChatPermissions(
+        can_send_messages=True, can_send_media_messages=True, can_send_stickers=False, can_send_polls=False
+    )
+
+    # Allowing media as a whole allowed these as well
+    assert await denied_rights(client, method, permissions) == {"send_stickers", "send_polls"}
+
+
+@pytest.mark.asyncio
+async def test_a_single_right_is_allowed_besides_text(client):
+    permissions = types.ChatPermissions(can_send_messages=True, can_send_photos=True)
+
+    assert await denied_rights(client, "member", permissions) == MEDIA_RIGHTS - {"send_photos"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["member", "chat"])
+async def test_denying_all_media_wins_over_a_single_allowed_right(client, method):
+    # When in doubt, the stricter one: rights read from a chat can contradict each other like this
+    permissions = types.ChatPermissions(can_send_plain=True, can_send_media_messages=False, can_send_photos=True)
+
+    assert await denied_rights(client, method, permissions) == MEDIA_RIGHTS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["member", "chat"])
+async def test_rights_that_are_not_given_stay_like_the_chats(client, method):
+    # What Hawk Filter Bot and Hawk User Bot do: single rights, the others as they are
+    permissions = types.ChatPermissions(can_send_plain=True, can_send_stickers=True, can_send_gifs=False)
+
+    assert await denied_rights(
+        client, method, permissions, send_stickers=True, send_photos=True, pin_messages=True
+    ) == {"send_gifs", "send_photos", "pin_messages"}
+
+
+@pytest.mark.asyncio
+async def test_chat_media_stays_as_it_is_when_text_is_allowed(client):
+    permissions = types.ChatPermissions(can_send_messages=True)
+
+    assert await denied_rights(client, "chat", permissions, send_plain=True, send_photos=True) == {"send_photos"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["member", "chat"])
+async def test_the_given_permissions_are_not_changed(client, method):
+    # One object used for several chats took the first chat's media rights to all the others
+    permissions = types.ChatPermissions(can_send_messages=True)
+    before = dict(vars(permissions))
+
+    await denied_rights(client, method, permissions)
+
+    assert vars(permissions) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["member", "chat"])
+@pytest.mark.parametrize("permissions, denied", [
+    (types.ChatPermissions(), {"send_messages", "send_media", "send_polls", "embed_links", "send_inline"} | OTHER_RIGHTS),
+    (types.ChatPermissions(all_perms=True), set()),
+], ids=["nothing", "everything"])
+async def test_all_rights_at_once(client, method, permissions, denied):
+    assert await denied_rights(client, method, permissions) == denied
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Subscriptions
+# ---------------------------------------------------------------------------------------------------------------
+
+def subscription_form():
+    return T.payments.PaymentFormStars(
+        form_id=42, bot_id=BOT_ID, title="t", description="d", users=[],
+        invoice=T.Invoice(currency="XTR", prices=[T.LabeledPrice(label="x", amount=50)], subscription_period=2592000)
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_subscription_is_not_paid_like_a_single_payment(client):
+    client.responses = [subscription_form()]
+
+    # max_star_count agrees to one payment, not to the same amount every 30 days
+    with pytest.raises(ValueError, match="every 30 days.*allow_subscription"):
+        await client.send_payment_form(invoice_link="slug", max_star_count=50)
+
+    assert [type(r) for r in client.requests] == [raw.functions.payments.GetPaymentForm]
+
+
+@pytest.mark.asyncio
+async def test_a_subscription_is_paid_when_allowed(client):
+    client.responses = [subscription_form(), T.payments.PaymentResult(updates=updates())]
+
+    await client.send_payment_form(invoice_link="slug", max_star_count=50, allow_subscription=True)
+
+    assert isinstance(client.requests[-1], raw.functions.payments.SendStarsForm)
+
+
+@pytest.mark.asyncio
+async def test_a_subscription_is_not_paid_above_the_maximum_either(client):
+    client.responses = [subscription_form()]
+
+    with pytest.raises(ValueError, match="nothing was paid"):
+        await client.send_payment_form(invoice_link="slug", max_star_count=49, allow_subscription=True)
+
+    assert len(client.requests) == 1
