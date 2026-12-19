@@ -3,7 +3,7 @@
 What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
 [README](README.md) has an overview of what it does differently.
 
-## Unreleased
+## Hawkgram 1.9.0: reliability and security
 
 - **Restricting a member to text messages works.** `ChatPermissions(can_send_messages=True)`, the example in the docs,
   denied nothing, and even lifted restrictions the member already had. `can_send_messages=False` still allowed photos,
