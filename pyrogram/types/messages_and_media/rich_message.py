@@ -209,9 +209,14 @@ class RichMessage(Object):
         rich_message: Optional[Union["RichMessage", "types.InputRichMessage"]] = None,
         is_rtl: Optional[bool] = None,
         disable_auto_links: Optional[bool] = None,
-        blocks: Optional[List["types.RichBlock"]] = None
+        blocks: Optional[List["types.RichBlock"]] = None,
+        peer: Optional["raw.base.InputPeer"] = None
     ) -> "raw.base.InputRichMessage":
-        """Build a raw input rich message from exactly one of *html*, *markdown*, *blocks* or *rich_message*."""
+        """Build a raw input rich message from exactly one of *html*, *markdown*, *blocks* or *rich_message*.
+
+        *peer* is the chat the message goes to. Without it (inline results, translations) new files are uploaded for
+        the own account.
+        """
         if sum(x is not None for x in (html, markdown, rich_message, blocks)) != 1:
             raise ValueError("Pass exactly one of html, markdown, blocks or rich_message")
 
@@ -220,7 +225,7 @@ class RichMessage(Object):
 
         if rich_message is not None:
             if isinstance(rich_message, types.InputRichMessage):
-                input_rich_message = await rich_message.write(client)
+                input_rich_message = await rich_message.write(client, peer)
             else:
                 input_rich_message = rich_message.write()
 

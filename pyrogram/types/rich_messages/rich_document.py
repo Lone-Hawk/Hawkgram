@@ -85,7 +85,8 @@ class RichDocument(RichBlock):
             client, self.document, FileType.DOCUMENT, "document", "application/octet-stream",
             attributes=[],
             thumb=self.thumb,
-            force_file=True
+            force_file=True,
+            files=files
         )
         attach_file(files, document)
 

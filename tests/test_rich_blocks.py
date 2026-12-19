@@ -300,8 +300,8 @@ async def test_photo_caption_credit_and_spoiler(client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("is_bot, peer", [(True, T.InputPeerEmpty()), (False, T.InputPeerSelf())])
-async def test_photo_from_local_file_is_uploaded(client, saved_files, tmp_path, is_bot, peer):
+@pytest.mark.parametrize("is_bot", [True, False])
+async def test_photo_from_local_file_is_uploaded(client, saved_files, tmp_path, is_bot):
     path = tmp_path / "photo.jpg"
     path.write_bytes(b"jpeg")
     client.me = types.User(id=BOT_ID, is_bot=is_bot)
@@ -311,7 +311,7 @@ async def test_photo_from_local_file_is_uploaded(client, saved_files, tmp_path, 
 
     request, = client.requests
     assert isinstance(request, raw.functions.messages.UploadMedia)
-    assert request.peer == peer and isinstance(request.media, T.InputMediaUploadedPhoto)
+    assert isinstance(request.peer, T.InputPeerSelf) and isinstance(request.media, T.InputMediaUploadedPhoto)
     assert saved_files == [str(path)]
     assert message.photos == [input_photo(20)] and message.blocks[0].photo_id == 20
 
@@ -425,8 +425,8 @@ async def test_video_caption_credit_and_spoiler(client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("is_bot, peer", [(True, T.InputPeerEmpty()), (False, T.InputPeerSelf())])
-async def test_video_from_local_file_is_uploaded(client, saved_files, tmp_path, is_bot, peer):
+@pytest.mark.parametrize("is_bot", [True, False])
+async def test_video_from_local_file_is_uploaded(client, saved_files, tmp_path, is_bot):
     path = tmp_path / "clip.webm"
     path.write_bytes(b"webm")
     client.me = types.User(id=BOT_ID, is_bot=is_bot)
@@ -436,7 +436,7 @@ async def test_video_from_local_file_is_uploaded(client, saved_files, tmp_path, 
                                                           thumb="thumb.jpg"))
 
     request, = client.requests
-    assert isinstance(request, raw.functions.messages.UploadMedia) and request.peer == peer
+    assert isinstance(request, raw.functions.messages.UploadMedia) and isinstance(request.peer, T.InputPeerSelf)
     assert sorted(saved_files) == sorted([str(path), "thumb.jpg"])
 
     media = request.media
@@ -945,6 +945,68 @@ async def test_edit_inline_rich_message(client, monkeypatch):
     assert isinstance(request, raw.functions.messages.EditInlineBotMessage) and request.id == message_id
     assert request.message is None
     assert request.rich_message == wire(T.InputRichMessage(blocks=[T.PageBlockHeading1(text=plain("New"))]))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Where new files are uploaded: Telegram refuses uploads of bots that aren't for a chat
+# ---------------------------------------------------------------------------------------------------------------
+
+FILES_IN_BLOCKS = {
+    "photo": lambda file: types.InputRichMessage(blocks=[types.RichPhoto(file)]),
+    "url": lambda file: types.InputRichMessage(blocks=[types.RichPhoto("https://e.com/a.jpg")]),
+    "nested": lambda file: types.InputRichMessage(blocks=[types.RichDetails("t", [types.RichQuote(blocks=[
+        types.RichCollage([types.RichPhoto(file)])]), types.RichList([types.RichListItem(blocks=[
+            types.RichPhoto(file)])])])]),
+    "media": lambda file: types.InputRichMessage(html="x", media={"a": types.RichPhoto(file)}),
+}
+
+
+def upload_peers(client):
+    """The peers files were uploaded for, with their types: == doesn't look at those."""
+    return [(type(r.peer).__name__, getattr(r.peer, "channel_id", getattr(r.peer, "user_id", None)))
+            for r in client.requests if isinstance(r, raw.functions.messages.UploadMedia)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", FILES_IN_BLOCKS)
+async def test_files_are_uploaded_for_the_chat_of_the_message(client, saved_files, kind):
+    client.me = types.User(id=BOT_ID, is_bot=True)
+    uploads = 2 if kind == "nested" else 1
+    rich = FILES_IN_BLOCKS[kind](BytesIO(b"jpeg"))
+    group, private = ("InputPeerChannel", CHANNEL_RAW_ID), ("InputPeerUser", USER_ID)
+
+    for send, answer, peer in (
+        (lambda: client.send_rich_message(CHANNEL_ID, rich_message=rich), sent_channel_message(), group),
+        (lambda: client.edit_rich_message(CHANNEL_ID, 9, rich_message=rich), sent_channel_message(), group),
+        (lambda: client.send_ephemeral_message(CHANNEL_ID, USER_ID, rich_message=rich), sent_ephemeral(), group),
+        (lambda: client.edit_ephemeral_message(CHANNEL_ID, USER_ID, 5, rich_message=rich), updates(), group),
+        (lambda: client.send_rich_message_draft(USER_ID, 1, rich_message=rich), True, private),
+    ):
+        client.requests.clear()
+        client.responses = [uploaded_photo()] * uploads + [answer]
+        await send()
+        assert upload_peers(client) == [peer] * uploads
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["RichPhoto", "RichVideo", "RichAnimation", "RichAudio", "RichVoice", "RichDocument"])
+async def test_every_file_block_is_uploaded_for_the_chat(client, saved_files, name):
+    client.me = types.User(id=BOT_ID, is_bot=True)
+    client.responses = [uploaded_photo() if name == "RichPhoto" else uploaded_video(), sent_channel_message()]
+
+    await client.send_rich_message(CHANNEL_ID, blocks=[getattr(types, name)(BytesIO(b"data"))])
+
+    assert upload_peers(client) == [("InputPeerChannel", CHANNEL_RAW_ID)]
+
+
+@pytest.mark.asyncio
+async def test_files_of_inline_results_are_uploaded_for_the_own_account(client, saved_files):
+    client.me = types.User(id=BOT_ID, is_bot=True)
+    client.responses = [uploaded_photo()]
+
+    await types.InputRichMessageContent(blocks=[types.RichPhoto(BytesIO(b"jpeg"))]).write(client, None)
+
+    assert upload_peers(client) == [("InputPeerSelf", None)]
 
 
 # ---------------------------------------------------------------------------------------------------------------

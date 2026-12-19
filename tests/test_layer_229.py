@@ -29,6 +29,7 @@ import pytest
 
 import pyrogram
 from pyrogram import enums, raw, types, utils
+from pyrogram.errors import PeerIdInvalid
 from pyrogram.dispatcher import Dispatcher
 from pyrogram.raw.core import TLObject
 
@@ -78,6 +79,11 @@ class FakeClient(pyrogram.Client):
         # Every request must survive a serialization round trip, which validates flags and field types
         TLObject.read(BytesIO(query.write()))
         self.requests.append(query)
+
+        # What Telegram answered to a bot on 2026-12-18, although its docs allow an empty peer for bots
+        if isinstance(query, raw.functions.messages.UploadMedia) and isinstance(query.peer, T.InputPeerEmpty):
+            raise PeerIdInvalid
+
         response = self.responses.pop(0) if self.responses else True
         # A queued exception (e.g. an RPCError) is raised, like Telegram answering with an error
         if isinstance(response, Exception):

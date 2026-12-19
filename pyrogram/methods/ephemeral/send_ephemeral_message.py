@@ -123,9 +123,11 @@ class SendEphemeralMessage:
                 message_thread_id=message_thread_id
             )
 
+        peer = await self.resolve_peer(chat_id)
+
         r = await self.invoke(
             raw.functions.ephemeral.SendMessage(
-                peer=await self.resolve_peer(chat_id),
+                peer=peer,
                 receiver_id=utils.get_input_user(await self.resolve_peer(user_id)),
                 message=message,
                 entities=entities,
@@ -135,7 +137,7 @@ class SendEphemeralMessage:
                 noforwards=protect_content or None,
                 invert_media=invert_media or None,
                 rich_message=(
-                    await types.RichMessage._build_input(self, rich_message=rich_message)
+                    await types.RichMessage._build_input(self, rich_message=rich_message, peer=peer)
                     if rich_message is not None else None
                 ),
                 random_id=self.rnd_id()

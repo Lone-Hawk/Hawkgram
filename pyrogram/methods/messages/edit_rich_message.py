@@ -80,9 +80,11 @@ class EditRichMessage:
 
                 await app.edit_rich_message(chat_id, message_id, markdown="# Updated notes")
         """
+        peer = await self.resolve_peer(chat_id)
+
         r = await self.invoke(
             raw.functions.messages.EditMessage(
-                peer=await self.resolve_peer(chat_id),
+                peer=peer,
                 id=message_id,
                 rich_message=await types.RichMessage._build_input(
                     self,
@@ -91,7 +93,8 @@ class EditRichMessage:
                     rich_message=rich_message,
                     blocks=blocks,
                     is_rtl=is_rtl,
-                    disable_auto_links=disable_auto_links
+                    disable_auto_links=disable_auto_links,
+                    peer=peer
                 ),
                 reply_markup=await reply_markup.write(self) if reply_markup else None
             )

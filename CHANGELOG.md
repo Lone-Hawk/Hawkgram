@@ -3,6 +3,33 @@
 What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
 [README](README.md) has an overview of what it does differently.
 
+## Unreleased
+
+- **Bots can upload files in rich messages.** Since 1.7.0, a photo, video or other file given as a path, URL or file
+  object failed for bots with `PEER_ID_INVALID`; only file_ids worked. Files are now uploaded for the chat the message
+  goes to.
+- **Open conversations no longer stop the bot.** A handler that waits for an answer, with `ask`, `listen`,
+  `wait_for_message` or `wait_for_callback_query`, kept one of the client's `workers` busy until the answer came. With
+  as many open conversations as workers, the bot handled nothing more, not even the answers. Another worker now takes
+  over while a handler waits. Handlers can also be added and removed during a conversation. This covers `async`
+  handlers; handlers that are normal functions still occupy a worker.
+- **Messages are no longer lost when their sender's details can't be fetched.** If that request timed out or was
+  refused, the message and all the updates that came with it were dropped.
+- **Updates that Telegram skips are fetched.** When too many updates were missed, Telegram only says so and leaves it
+  to the client to fetch them, which Hawkgram didn't do. Updates from before the client started are still skipped,
+  unless you use `skip_updates=False`.
+- **`skip_updates=False` recovers everything that was missed.** In a channel with many missed messages only the first
+  part was recovered, and one chat that couldn't be read kept the client from starting.
+- **A lost connection is replaced by exactly one new connection.** It is often noticed in two places at once, and each
+  connected again, leaving a connection open that nothing used. A client stopped while it was reconnecting also left
+  one open.
+- **Connecting waits between attempts, and tells you when Telegram refuses.** Hawkgram tried again immediately and
+  forever. It now waits 1, 2, 4 and up to 15 seconds, or as long as Telegram asks. If Telegram refuses the client, for
+  example because of a wrong `api_id`, `start()` raises the error instead of never returning.
+- **One message that Hawkgram doesn't know no longer affects others.** Telegram often sends several messages together.
+  If one was of an unknown kind, for example from a newer version of Telegram, all of them were lost, including answers
+  to requests, and the client reconnected. Now only the unknown one is ignored.
+
 ## Hawkgram 1.8.1: sending received rich messages again
 
 - **Received rich messages can be sent again when they contain hashtags, mentions or links that Telegram detected.**

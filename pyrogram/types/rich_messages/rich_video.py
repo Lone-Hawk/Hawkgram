@@ -112,7 +112,8 @@ class RichVideo(RichBlock):
                     h=self.height
                 )
             ],
-            thumb=self.thumb
+            thumb=self.thumb,
+            files=files
         )
         attach_file(files, video)
 

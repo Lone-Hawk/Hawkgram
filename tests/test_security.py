@@ -625,8 +625,7 @@ def test_unpack_accepts_valid_messages():
 
 def test_unpack_rejects_tampered_messages_before_parsing():
     # Corrupting the last ciphertext block only garbles the padding (AES-IGE errors propagate forward), so the
-    # header and the body still decrypt. The body is an unknown constructor: parsing it before the integrity check
-    # would raise ValueError, verifying the integrity first raises SecurityCheckMismatch.
+    # header and the body still decrypt: without the integrity check the message would be accepted.
     packet = bytearray(server_packet(b"\xef\xbe\xad\xde" + b"\x00" * 12))
     packet[-1] ^= 0xff
 
@@ -647,13 +646,14 @@ def test_unpack_rejects_truncated_ciphertext():
         mtproto.unpack(BytesIO(packet), SESSION_ID, AUTH_KEY, AUTH_KEY_ID)
 
 
-def test_unknown_constructor_error_does_not_leak_content():
+def test_unknown_constructor_does_not_leak_content():
     secret = b"secret-message-content".ljust(32, b"\x00")
 
-    with pytest.raises(ValueError) as error:
-        mtproto.unpack(BytesIO(server_packet(b"\xef\xbe\xad\xde" + secret)), SESSION_ID, AUTH_KEY, AUTH_KEY_ID)
+    message = mtproto.unpack(BytesIO(server_packet(b"\xef\xbe\xad\xde" + secret)), SESSION_ID, AUTH_KEY, AUTH_KEY_ID)
 
-    assert str(error.value) == "The server sent an unknown constructor: 0xdeadbeef"
+    # Nothing but the constructor is kept, so nothing else can be logged
+    assert message.body.constructor == 0xdeadbeef
+    assert "secret" not in str(message) + repr(message)
 
 
 # ---------------------------------------------------------------------------------------------------------------

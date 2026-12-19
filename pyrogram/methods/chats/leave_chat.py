@@ -65,6 +65,7 @@ class LeaveChat:
             # The channel's update state is stored under its id (chat_id may be a username or a link), and is only
             # dropped once the channel has been left. States are stored whatever skip_updates is.
             await self.storage.remove_state(utils.get_peer_id(peer))
+            self.update_states.pop(utils.get_peer_id(peer), None)
 
             return r
         elif isinstance(peer, raw.types.InputPeerChat):

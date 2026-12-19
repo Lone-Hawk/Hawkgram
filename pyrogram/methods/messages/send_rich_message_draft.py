@@ -101,9 +101,11 @@ class SendRichMessageDraft:
         if not draft_id:
             raise ValueError("draft_id can't be 0")
 
+        peer = await self.resolve_peer(chat_id)
+
         return await self.invoke(
             raw.functions.messages.SetTyping(
-                peer=await self.resolve_peer(chat_id),
+                peer=peer,
                 top_msg_id=message_thread_id,
                 action=raw.types.InputSendMessageRichMessageDraftAction(
                     random_id=draft_id,
@@ -114,7 +116,8 @@ class SendRichMessageDraft:
                         rich_message=rich_message,
                         blocks=blocks,
                         is_rtl=is_rtl,
-                        disable_auto_links=disable_auto_links
+                        disable_auto_links=disable_auto_links,
+                        peer=peer
                     ),
                     can_stop=can_stop or None,
                     keep_on_stop=keep_on_stop or None

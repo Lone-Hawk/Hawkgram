@@ -61,6 +61,18 @@ class RichBlock(Object):
         raise NotImplementedError
 
 
+class MessageFiles(list):
+    """The files of a message, collected while its blocks are written.
+
+    *peer* is the chat the message goes to, if it's known: new files are uploaded for it.
+    """
+
+    def __init__(self, peer: Optional["raw.base.InputPeer"] = None):
+        super().__init__()
+
+        self.peer = peer
+
+
 async def write_blocks(
     client: "pyrogram.Client",
     blocks: List[Union["RichBlock", "raw.base.PageBlock"]],
@@ -85,17 +97,16 @@ async def write_blocks(
     return written
 
 
-async def upload_media(client: "pyrogram.Client", media: "raw.base.InputMedia") -> "raw.base.MessageMedia":
-    """Put the media of a block on the Telegram servers, without sending it to a chat."""
-    # Telegram expects an empty peer from bots and the own account from users
-    is_bot = getattr(client.me, "is_bot", False)
+async def upload_media(
+    client: "pyrogram.Client",
+    media: "raw.base.InputMedia",
+    files: List[Union["raw.base.InputPhoto", "raw.base.InputDocument"]] = None
+) -> "raw.base.MessageMedia":
+    """Put the media of a block on the Telegram servers, without sending it."""
+    # Telegram's docs allow bots to pass InputPeerEmpty here, but it answers PEER_ID_INVALID
+    peer = getattr(files, "peer", None) or raw.types.InputPeerSelf()
 
-    return await client.invoke(
-        raw.functions.messages.UploadMedia(
-            peer=raw.types.InputPeerEmpty() if is_bot else raw.types.InputPeerSelf(),
-            media=media
-        )
-    )
+    return await client.invoke(raw.functions.messages.UploadMedia(peer=peer, media=media))
 
 
 async def get_input_document(
@@ -106,6 +117,7 @@ async def get_input_document(
     default_mime_type: str,
     attributes: List["raw.base.DocumentAttribute"],
     thumb: Union[str, BinaryIO] = None,
+    files: List[Union["raw.base.InputPhoto", "raw.base.InputDocument"]] = None,
     **options
 ) -> "raw.types.InputDocument":
     """Get the file of a block as one that is already on the Telegram servers, uploading it first if it isn't.
@@ -131,7 +143,7 @@ async def get_input_document(
             **options
         )
 
-    document = (await upload_media(client, media)).document
+    document = (await upload_media(client, media, files)).document
 
     return raw.types.InputDocument(
         id=document.id,

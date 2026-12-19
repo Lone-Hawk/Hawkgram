@@ -111,7 +111,8 @@ class RichAnimation(RichBlock):
                 raw.types.DocumentAttributeAnimated()
             ],
             thumb=self.thumb,
-            nosound_video=True
+            nosound_video=True,
+            files=files
         )
         attach_file(files, animation)
 

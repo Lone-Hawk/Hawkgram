@@ -26,6 +26,7 @@ from typing import Any
 
 import pyrogram
 from pyrogram import raw, types, utils
+from pyrogram.waiting import Handling, current_handling
 from pyrogram.handlers import (
   BotBusinessConnectHandler,
   BotBusinessMessageHandler,
@@ -122,6 +123,9 @@ class Dispatcher:
 
         self.handler_worker_tasks = []
         self.locks_list = []
+        # Workers that aren't needed any more: as many as this leave once they have handled an update
+        self.spare_workers = 0
+        self.is_stopping = False
         self.error_handlers = []
 
         self.updates_queue = asyncio.Queue()
@@ -346,14 +350,13 @@ class Dispatcher:
 
     async def start(self):
         self.loop = asyncio.get_running_loop()
+        # A stop() that was cancelled leaves these behind
+        self.is_stopping = False
+        self.spare_workers = 0
 
         if not self.client.no_updates:
             for _ in range(self.client.workers):
-                self.locks_list.append(asyncio.Lock())
-
-                self.handler_worker_tasks.append(
-                    self.loop.create_task(self.handler_worker(self.locks_list[-1]))
-                )
+                self.add_worker()
 
             log.info("Started %s HandlerTasks", self.client.workers)
 
@@ -362,17 +365,45 @@ class Dispatcher:
 
     async def stop(self):
         if not self.client.no_updates:
-            for _ in range(self.client.workers):
+            # From here on no worker is added, and each one leaves only when it takes its None
+            self.is_stopping = True
+            workers = list(self.handler_worker_tasks)
+
+            for _ in workers:
                 self.updates_queue.put_nowait(None)
 
-            for i in self.handler_worker_tasks:
+            for i in workers:
                 await i
 
+            self.is_stopping = False
+            self.spare_workers = 0
             self.handler_worker_tasks.clear()
+            self.locks_list.clear()
             self.groups.clear()
             self.error_handlers.clear()
 
             log.info("Stopped %s HandlerTasks", self.client.workers)
+
+    def add_worker(self):
+        lock = asyncio.Lock()
+        self.locks_list.append(lock)
+        self.handler_worker_tasks.append(self.loop.create_task(self.handler_worker(lock)))
+
+    def add_stand_in(self) -> bool:
+        """Add a worker for one whose handler is about to wait for an answer. Returns whether it has to be dismissed"""
+        if self.is_stopping:
+            return False
+
+        if self.spare_workers:
+            self.spare_workers -= 1
+        else:
+            self.add_worker()
+
+        return True
+
+    def dismiss_stand_in(self):
+        # Any worker can leave, whichever handles an update next: they are all the same
+        self.spare_workers += 1
 
     def _run_locked(self, update_groups):
         """Apply a change to the handlers once no handler worker is using them.
@@ -382,13 +413,17 @@ class Dispatcher:
         uses a new loop) would leave the handlers unregistered.
         """
         async def fn():
-            for lock in self.locks_list:
-                await lock.acquire()
+            acquired = []
 
             try:
+                # Workers can be added while this waits for the others
+                while lock := next((i for i in self.locks_list if i not in acquired), None):
+                    await lock.acquire()
+                    acquired.append(lock)
+
                 update_groups()
             finally:
-                for lock in self.locks_list:
+                for lock in acquired:
                     lock.release()
 
         try:
@@ -431,6 +466,9 @@ class Dispatcher:
         self._run_locked(update_groups)
 
     async def handler_worker(self, lock: asyncio.Lock):
+        # A worker added by a handler that waits starts out with that handler's context
+        current_handling.set(None)
+
         while True:
             packet = await self.updates_queue.get()
 
@@ -446,6 +484,12 @@ class Dispatcher:
             finally:
                 self.updates_queue.task_done()
 
+            if self.spare_workers and not self.is_stopping:
+                self.spare_workers -= 1
+                self.locks_list.remove(lock)
+                self.handler_worker_tasks.remove(asyncio.current_task())
+                break
+
     async def _handle_packet(self, packet, lock: asyncio.Lock):
         update, users, chats = packet
         parser = self.update_parsers.get(type(update))
@@ -454,15 +498,22 @@ class Dispatcher:
             await parser(update, users, chats)
             if parser is not None else (None, type(None))
         )
-        async with lock:
-            await self._dispatch_to_handlers(update, users, chats, parsed_update, handler_type)
+        await lock.acquire()
+        handling = Handling(self, lock)
+        current_handling.set(handling)
 
+        try:
+            await self._dispatch_to_handlers(update, users, chats, parsed_update, handler_type)
+        finally:
+            current_handling.set(None)
+            handling.finish()
 
     async def _dispatch_to_handlers(
         self, update, users, chats, parsed_update, handler_type,
     ):
-        for group in self.groups.values():
-            for handler in group:
+        # Copies: handlers can be added and removed while one waits for an answer
+        for group in list(self.groups.values()):
+            for handler in list(group):
                 args = await self._match_handler(
                     handler, update, users, chats, parsed_update, handler_type,
                 )

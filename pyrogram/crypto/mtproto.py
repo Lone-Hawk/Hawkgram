@@ -87,14 +87,7 @@ def unpack(
     # https://core.telegram.org/mtproto/security_guidelines#checking-session-id
     SecurityCheckMismatch.check(data.read(8) == session_id, "data.read(8) == session_id")
 
-    try:
-        message = Message.read(data)
-    except KeyError as e:
-        if e.args[0] == 0:
-            raise ConnectionError("Received empty data. Check your internet connection.")
-
-        # Only the constructor is reported: the message content is private data and must not end up in logs
-        raise ValueError(f"The server sent an unknown constructor: {hex(e.args[0])}")
+    message = Message.read(data)
 
     # https://core.telegram.org/mtproto/security_guidelines#checking-message-length
     data.seek(32)  # Get to the payload, skip salt (8) + session_id (8) + msg_id (8) + seq_no (4) + length (4)

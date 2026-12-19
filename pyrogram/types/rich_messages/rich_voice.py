@@ -71,7 +71,8 @@ class RichVoice(RichBlock):
     ) -> "raw.base.PageBlock":
         voice = await get_input_document(
             client, self.voice, FileType.VOICE, "voice.ogg", "audio/ogg",
-            attributes=[raw.types.DocumentAttributeAudio(duration=self.duration, voice=True)]
+            attributes=[raw.types.DocumentAttributeAudio(duration=self.duration, voice=True)],
+            files=files
         )
         attach_file(files, voice)
 

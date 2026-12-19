@@ -79,16 +79,18 @@ class EditEphemeralMessage:
         if text is not None:
             message, entities = (await utils.parse_text_entities(self, text, parse_mode, entities)).values()
 
+        peer = await self.resolve_peer(chat_id)
+
         r = await self.invoke(
             raw.functions.ephemeral.EditMessage(
-                peer=await self.resolve_peer(chat_id),
+                peer=peer,
                 receiver_id=utils.get_input_user(await self.resolve_peer(user_id)),
                 id=message_id,
                 message=message,
                 entities=entities,
                 reply_markup=await reply_markup.write(self) if reply_markup else None,
                 rich_message=(
-                    await types.RichMessage._build_input(self, rich_message=rich_message)
+                    await types.RichMessage._build_input(self, rich_message=rich_message, peer=peer)
                     if rich_message is not None else None
                 )
             )

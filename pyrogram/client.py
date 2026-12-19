@@ -48,7 +48,7 @@ from pyrogram.errors import CDNFileHashMismatch
 from pyrogram.errors import (
     SessionPasswordNeeded, AuthBytesInvalid,
     ChannelPrivate,
-    BadRequest, ChannelInvalid, PersistentTimestampInvalid, PersistentTimestampOutdated
+    BadRequest, ChannelInvalid, PeerIdInvalid, PersistentTimestampInvalid, RPCError
 )
 from pyrogram.handlers.handler import Handler
 from pyrogram.methods import Methods
@@ -422,6 +422,12 @@ class Client(Methods):
         self.updates_watchdog_task = None
         self.updates_watchdog_event = asyncio.Event()
         self.last_update_time = datetime.now()
+
+        # Chat id (0 for everything but channels) -> pts, qts and date of the last update received in this run
+        self.update_states = {}
+        # Chat id -> the task that is fetching its missed updates
+        self.gap_recoveries = {}
+
         self.listeners = {listener_type: [] for listener_type in pyrogram.enums.ListenerTypes}
         self.loop = utils.get_event_loop()
 
@@ -693,28 +699,12 @@ class Client(Methods):
             users = {u.id: u for u in updates.users}
             chats = {c.id: c for c in updates.chats}
 
-            for update in updates.updates:
-                channel_id = getattr(
-                    getattr(
-                        getattr(
-                            update, "message", None
-                        ), "peer_id", None
-                    ), "channel_id", None
-                ) or getattr(update, "channel_id", None)
+            await self._save_update_states(updates)
 
+            for update in updates.updates:
+                channel_id = self._get_update_channel_id(update)
                 pts = getattr(update, "pts", None)
                 pts_count = getattr(update, "pts_count", None)
-
-                if pts:
-                    await self.storage.update_state(
-                        (
-                            utils.get_channel_id(channel_id) if channel_id else 0,
-                            pts,
-                            None,
-                            updates.date,
-                            None
-                        )
-                    )
 
                 if isinstance(update, raw.types.UpdateChannelTooLong):
                     log.info(update)
@@ -738,8 +728,10 @@ class Client(Methods):
                                     force=False
                                 )
                             )
-                        except (ChannelPrivate, PersistentTimestampOutdated, PersistentTimestampInvalid):
-                            pass
+                        except (RPCError, OSError) as e:
+                            # Only the details of the sender or the chat are missing: this message, and the updates
+                            # after it, must not be lost with them
+                            log.info("Unable to fetch the details of a message: %s", str(e) or repr(e))
                         else:
                             if not isinstance(diff, raw.types.updates.ChannelDifferenceEmpty):
                                 users.update({u.id: u for u in diff.users})
@@ -747,15 +739,7 @@ class Client(Methods):
 
                 self.dispatcher.updates_queue.put_nowait((update, users, chats))
         elif isinstance(updates, (raw.types.UpdateShortMessage, raw.types.UpdateShortChatMessage)):
-            await self.storage.update_state(
-                (
-                    0,
-                    updates.pts,
-                    None,
-                    updates.date,
-                    None
-                )
-            )
+            await self._save_update_state(0, updates.pts, date=updates.date)
 
             diff = await self.invoke(
                 raw.functions.updates.GetDifference(
@@ -783,8 +767,114 @@ class Client(Methods):
                 self.dispatcher.updates_queue.put_nowait((other_updates[0], {}, {}))
         elif isinstance(updates, raw.types.UpdateShort):
             self.dispatcher.updates_queue.put_nowait((updates.update, {}, {}))
+
+            if getattr(updates.update, "qts", None):
+                await self._save_update_state(0, qts=updates.update.qts)
         elif isinstance(updates, raw.types.UpdatesTooLong):
             log.info(updates)
+            self._fetch_missed_updates(0)
+
+    @staticmethod
+    def _get_update_channel_id(update) -> Optional[int]:
+        return getattr(
+            getattr(
+                getattr(
+                    update, "message", None
+                ), "peer_id", None
+            ), "channel_id", None
+        ) or getattr(update, "channel_id", None)
+
+    async def _save_update_states(self, updates):
+        """Save the states of a batch of updates, once per chat, and fetch the updates it says were missed"""
+        last_pts = {}
+        last_qts = None
+
+        for update in updates.updates:
+            channel_id = self._get_update_channel_id(update)
+            state_id = utils.get_channel_id(channel_id) if channel_id else 0
+            pts = getattr(update, "pts", None)
+            qts = getattr(update, "qts", None)
+
+            if qts:
+                last_qts = max(qts, last_qts or 0)
+
+            if isinstance(update, raw.types.UpdateChannelTooLong):
+                # Its pts is the channel's present state. Saved like any other, it replaced the last one received, and
+                # the updates between the two were never fetched
+                self._fetch_missed_updates(state_id, pts)
+            elif pts:
+                last_pts[state_id] = max(pts, last_pts.get(state_id, 0))
+
+        if last_qts:
+            await self._save_update_state(0, qts=last_qts)
+
+        for state_id, pts in last_pts.items():
+            await self._save_update_state(state_id, pts, date=updates.date)
+
+    async def _save_update_state(self, id: int, pts: int = None, qts: int = None, date: int = None):
+        """Remember the last update received, to know where to go on from after missing some.
+
+        *id* is a channel's id, or 0 for private chats, basic groups and everything else. *pts* and *qts* count the
+        updates, and never go back: updates that were missed arrive later than newer ones.
+        """
+        known_pts, known_qts, known_date = self.update_states.get(id, (None, None, None))
+
+        state = (
+            max((i for i in (pts, known_pts) if i is not None), default=None),
+            max((i for i in (qts, known_qts) if i is not None), default=None),
+            date or known_date
+        )
+        self.update_states[id] = state
+
+        # A new qts alone is stored with the next pts, not to write to the database once more for such updates
+        if pts is not None:
+            await self.storage.update_state((id, *state, None))
+
+    async def _forget_update_state(self, id: int):
+        self.update_states.pop(id, None)
+        await self.storage.update_state(id)
+
+    def _fetch_missed_updates(self, id: int, pts: int = None):
+        """Fetch, in the background, the updates Telegram didn't send because too many were missed.
+
+        Only those missed since the client started: what came in before is skipped or recovered at the start, as
+        chosen with *skip_updates*.
+        """
+        if self.no_updates or id in self.gap_recoveries:
+            return
+
+        # Taken now: the next update to arrive replaces it
+        state = self.update_states.get(id, (None, None, None))
+
+        if pts is not None and state[0] is not None and state[0] >= pts:
+            return
+
+        task = asyncio.get_running_loop().create_task(self._recover_missed_updates(id, pts, *state))
+        self.gap_recoveries[id] = task
+        task.add_done_callback(lambda _: self.gap_recoveries.pop(id, None))
+
+    async def _recover_missed_updates(
+        self, id: int, server_pts: Optional[int], pts: Optional[int], qts: Optional[int], date: Optional[int]
+    ):
+        if id == 0 and (pts is None or qts is None):
+            try:
+                state = await self.invoke(raw.functions.updates.GetState())
+            except (RPCError, OSError) as e:
+                log.warning("Unable to fetch the missed updates: %s", str(e) or repr(e))
+                return
+
+            server_pts = state.pts
+            # From an unknown qts, updates that were handled long ago could be sent again
+            qts = state.qts
+            date = date or state.date
+
+        if pts is None:
+            if server_pts is not None:
+                await self._save_update_state(id, server_pts, qts, date)
+            return
+
+        messages, others = await self._recover_gap(id, pts, qts, date)
+        log.info("Fetched %s missed messages and %s missed updates", messages, others)
 
     async def recover_gaps(self) -> Tuple[int, int]:
         states = await self.storage.update_state()
@@ -796,80 +886,108 @@ class Client(Methods):
             log.info("No states found, skipping recovery.")
             return (message_updates_counter, other_updates_counter)
 
-        for state in states:
-            id, local_pts, _, local_date, _ = state
+        for id, pts, qts, date, _ in states:
+            self.update_states.setdefault(id, (pts, qts, date))
 
-            prev_pts = 0
-
-            while True:
-                try:
-                    diff = await self.invoke(
-                        raw.functions.updates.GetChannelDifference(
-                            channel=await self.resolve_peer(id),
-                            filter=raw.types.ChannelMessagesFilterEmpty(),
-                            pts=local_pts,
-                            limit=10000,
-                            force=False
-                        ) if id < 0 else
-                        raw.functions.updates.GetDifference(
-                            pts=local_pts,
-                            date=local_date,
-                            qts=0
-                        )
-                    )
-                except (ChannelPrivate, ChannelInvalid, PersistentTimestampOutdated, PersistentTimestampInvalid):
-                    break
-
-                if isinstance(diff, raw.types.updates.DifferenceEmpty):
-                    break
-                elif isinstance(diff, raw.types.updates.DifferenceTooLong):
-                    break
-                elif isinstance(diff, raw.types.updates.Difference):
-                    local_pts = diff.state.pts
-                elif isinstance(diff, raw.types.updates.DifferenceSlice):
-                    local_pts = diff.intermediate_state.pts
-                    local_date = diff.intermediate_state.date
-
-                    if prev_pts == local_pts:
-                        break
-
-                    prev_pts = local_pts
-                elif isinstance(diff, raw.types.updates.ChannelDifferenceEmpty):
-                    break
-                elif isinstance(diff, raw.types.updates.ChannelDifferenceTooLong):
-                    break
-                elif isinstance(diff, raw.types.updates.ChannelDifference):
-                    local_pts = diff.pts
-
-                users = {i.id: i for i in diff.users}
-                chats = {i.id: i for i in diff.chats}
-
-                for message in diff.new_messages:
-                    message_updates_counter += 1
-                    self.dispatcher.updates_queue.put_nowait(
-                        (
-                            raw.types.UpdateNewMessage(
-                                message=message,
-                                pts=local_pts,
-                                pts_count=-1
-                            ),
-                            users,
-                            chats
-                        )
-                    )
-
-                for update in diff.other_updates:
-                    other_updates_counter += 1
-                    self.dispatcher.updates_queue.put_nowait(
-                        (update, users, chats)
-                    )
-
-                if isinstance(diff, (raw.types.updates.Difference, raw.types.updates.ChannelDifference)):
-                    break
-
-            await self.storage.update_state(id)
+        for id, pts, qts, date, _ in states:
+            messages, others = await self._recover_gap(id, pts, qts, date)
+            message_updates_counter += messages
+            other_updates_counter += others
 
         log.info("Recovered %s messages and %s updates.", message_updates_counter, other_updates_counter)
+        return (message_updates_counter, other_updates_counter)
+
+    async def _recover_gap(self, id: int, pts: int, qts: Optional[int], date: Optional[int]) -> Tuple[int, int]:
+        """Hand the updates missed since a state to the handlers; returns how many messages and other updates"""
+        message_updates_counter = 0
+        other_updates_counter = 0
+
+        while True:
+            asked = (pts, qts)
+
+            try:
+                diff = await self.invoke(
+                    raw.functions.updates.GetChannelDifference(
+                        channel=await self.resolve_peer(id),
+                        filter=raw.types.ChannelMessagesFilterEmpty(),
+                        pts=pts,
+                        limit=10000,
+                        force=False
+                    ) if id < 0 else
+                    raw.functions.updates.GetDifference(
+                        pts=pts,
+                        date=date or 0,
+                        qts=qts or 0
+                    )
+                )
+            except (ChannelPrivate, ChannelInvalid, PeerIdInvalid, PersistentTimestampInvalid):
+                # The chat can't be read any more, or not from this state
+                await self._forget_update_state(id)
+                break
+            except (RPCError, OSError) as e:
+                # One chat must not keep the others from being recovered, or the client from starting. Its state is
+                # kept: the next start tries again
+                log.warning("Unable to recover the missed updates of %s: %s", id, str(e) or repr(e))
+                break
+
+            if isinstance(diff, raw.types.updates.ChannelDifferenceTooLong):
+                log.warning("Too many updates of %s were missed to recover them", id)
+                await self._save_update_state(id, diff.dialog.pts)
+                break
+
+            if isinstance(diff, raw.types.updates.ChannelDifferenceEmpty):
+                await self._save_update_state(id, diff.pts)
+                break
+
+            if isinstance(diff, raw.types.updates.DifferenceEmpty):
+                await self._save_update_state(id, pts, qts, diff.date)
+                break
+
+            if isinstance(diff, raw.types.updates.DifferenceTooLong):
+                # Says from where on the updates can still be fetched
+                pts = diff.pts
+
+                if (pts, qts) == asked:
+                    break
+
+                continue
+
+            if isinstance(diff, raw.types.updates.ChannelDifference):
+                pts = diff.pts
+                is_last = diff.final
+            else:
+                is_last = isinstance(diff, raw.types.updates.Difference)
+                state = diff.state if is_last else diff.intermediate_state
+                pts, qts, date = state.pts, state.qts, state.date
+
+            users = {i.id: i for i in diff.users}
+            chats = {i.id: i for i in diff.chats}
+
+            for message in diff.new_messages:
+                message_updates_counter += 1
+                self.dispatcher.updates_queue.put_nowait(
+                    (
+                        raw.types.UpdateNewMessage(
+                            message=message,
+                            pts=pts,
+                            pts_count=-1
+                        ),
+                        users,
+                        chats
+                    )
+                )
+
+            for update in diff.other_updates:
+                other_updates_counter += 1
+                self.dispatcher.updates_queue.put_nowait(
+                    (update, users, chats)
+                )
+
+            await self._save_update_state(id, pts, qts, date)
+
+            if is_last or (pts, qts) == asked:
+                break
+
         return (message_updates_counter, other_updates_counter)
 
     async def load_session(self):

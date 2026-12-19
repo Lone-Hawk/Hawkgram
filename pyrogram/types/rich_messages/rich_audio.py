@@ -105,7 +105,8 @@ class RichAudio(RichBlock):
                     title=self.title
                 )
             ],
-            thumb=self.thumb
+            thumb=self.thumb,
+            files=files
         )
         attach_file(files, audio)
 

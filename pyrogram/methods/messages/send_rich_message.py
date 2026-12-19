@@ -121,9 +121,11 @@ class SendRichMessage:
             message_thread_id=message_thread_id
         )
 
+        peer = await self.resolve_peer(chat_id)
+
         r = await self.invoke(
             raw.functions.messages.SendMessage(
-                peer=await self.resolve_peer(chat_id),
+                peer=peer,
                 message="",
                 rich_message=await types.RichMessage._build_input(
                     self,
@@ -132,7 +134,8 @@ class SendRichMessage:
                     rich_message=rich_message,
                     blocks=blocks,
                     is_rtl=is_rtl,
-                    disable_auto_links=disable_auto_links
+                    disable_auto_links=disable_auto_links,
+                    peer=peer
                 ),
                 reply_to=reply_to,
                 random_id=self.rnd_id(),

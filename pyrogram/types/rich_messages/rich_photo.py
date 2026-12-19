@@ -74,7 +74,11 @@ class RichPhoto(RichBlock):
         self.credit = credit
         self.has_spoiler = has_spoiler
 
-    async def _get_input_photo(self, client: "pyrogram.Client") -> "raw.types.InputPhoto":
+    async def _get_input_photo(
+        self,
+        client: "pyrogram.Client",
+        files: List[Union["raw.base.InputPhoto", "raw.base.InputDocument"]] = None
+    ) -> "raw.types.InputPhoto":
         """Get the photo as one that is already on the Telegram servers, uploading it first if it isn't."""
         photo = getattr(self.photo, "file_id", self.photo)
 
@@ -86,7 +90,7 @@ class RichPhoto(RichBlock):
         else:
             media = raw.types.InputMediaUploadedPhoto(file=await client.save_file(photo))
 
-        photo = (await upload_media(client, media)).photo
+        photo = (await upload_media(client, media, files)).photo
 
         return raw.types.InputPhoto(id=photo.id, access_hash=photo.access_hash, file_reference=photo.file_reference)
 
@@ -96,7 +100,7 @@ class RichPhoto(RichBlock):
         parse_mode: Optional["enums.ParseMode"] = None,
         files: List[Union["raw.base.InputPhoto", "raw.base.InputDocument"]] = None
     ) -> "raw.base.PageBlock":
-        photo = await self._get_input_photo(client)
+        photo = await self._get_input_photo(client, files)
         attach_file(files, photo)
 
         return raw.types.PageBlockPhoto(

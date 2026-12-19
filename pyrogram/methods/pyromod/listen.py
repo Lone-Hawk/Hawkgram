@@ -27,6 +27,7 @@ from pyrogram.filters import Filter
 from typing import List, Optional, Union
 from pyrogram.types import Identifier, Listener
 from pyrogram.utils import PyromodConfig
+from pyrogram.waiting import waiting_for_an_answer
 
 class Listen:
     async def listen(
@@ -109,7 +110,8 @@ class Listen:
         self.listeners[listener_type].append(listener)
 
         try:
-            return await asyncio.wait_for(future, timeout)
+            with waiting_for_an_answer():
+                return await asyncio.wait_for(future, timeout)
         except asyncio.exceptions.TimeoutError:
             if callable(PyromodConfig.timeout_handler):
                 if inspect.iscoroutinefunction(PyromodConfig.timeout_handler.__call__):

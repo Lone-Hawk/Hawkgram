@@ -24,7 +24,7 @@ import pyrogram
 from pyrogram import enums, raw
 
 from ..object import Object
-from .rich_block import write_blocks
+from .rich_block import MessageFiles, write_blocks
 
 
 class InputRichMessage(Object):
@@ -87,11 +87,15 @@ class InputRichMessage(Object):
         self.disable_auto_links = disable_auto_links
         self.media = media
 
-    async def _write_media(self, client: "pyrogram.Client") -> Optional[List["raw.base.InputRichFile"]]:
+    async def _write_media(
+        self,
+        client: "pyrogram.Client",
+        peer: Optional["raw.base.InputPeer"] = None
+    ) -> Optional[List["raw.base.InputRichFile"]]:
         written = []
 
         for name, block in (self.media or {}).items():
-            files = []
+            files = MessageFiles(peer)
             await write_blocks(client, [block], self.parse_mode, files)
 
             if len(files) != 1:
@@ -104,20 +108,24 @@ class InputRichMessage(Object):
 
         return written or None
 
-    async def write(self, client: "pyrogram.Client") -> "raw.base.InputRichMessage":
+    async def write(
+        self,
+        client: "pyrogram.Client",
+        peer: Optional["raw.base.InputPeer"] = None
+    ) -> "raw.base.InputRichMessage":
         options = dict(rtl=self.is_rtl or None, noautolink=self.disable_auto_links or None)
 
         if self.html is not None:
             return raw.types.InputRichMessageHTML(
-                html=self.html, files=await self._write_media(client), **options
+                html=self.html, files=await self._write_media(client, peer), **options
             )
 
         if self.markdown is not None:
             return raw.types.InputRichMessageMarkdown(
-                markdown=self.markdown, files=await self._write_media(client), **options
+                markdown=self.markdown, files=await self._write_media(client, peer), **options
             )
 
-        files = []
+        files = MessageFiles(peer)
         blocks = await write_blocks(client, self.blocks, self.parse_mode, files)
 
         return raw.types.InputRichMessage(

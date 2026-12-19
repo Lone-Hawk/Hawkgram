@@ -18,6 +18,7 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
+import asyncio
 import logging
 
 import pyrogram
@@ -45,6 +46,15 @@ class Terminate:
         if self.takeout_id:
             await self.invoke(raw.functions.account.FinishTakeoutSession())
             log.info("Takeout session %s finished", self.takeout_id)
+
+        recoveries = list(self.gap_recoveries.values())
+
+        for recovery in recoveries:
+            recovery.cancel()
+
+        await asyncio.gather(*recoveries, return_exceptions=True)
+        # What comes in from now on until the next start is up to skip_updates
+        self.update_states.clear()
 
         await self.storage.save()
         await self.dispatcher.stop()

@@ -22,7 +22,7 @@ from .future_salt import FutureSalt
 from .future_salts import FutureSalts
 from .gzip_packed import GzipPacked
 from .list import List
-from .message import Message
+from .message import Message, UnknownObject
 from .msg_container import MsgContainer
 from .primitives.bool import Bool, BoolFalse, BoolTrue
 from .primitives.bytes import Bytes
@@ -38,6 +38,7 @@ __all__ = [
     "GzipPacked",
     "List",
     "Message",
+    "UnknownObject",
     "MsgContainer",
     "Bool",
     "BoolFalse",

@@ -25,6 +25,7 @@ from functools import partial
 
 from pyrogram import types
 from pyrogram.filters import Filter
+from pyrogram.waiting import waiting_for_an_answer
 
 class WaitForMessage:
     async def wait_for_message(
@@ -92,4 +93,6 @@ class WaitForMessage:
         )
         waiter = dict(future=future, filters=filters, update_type=types.Message, user_id=user_id)
         conversation_handler.add_waiter(chat_id, waiter)
-        return await asyncio.wait_for(future, timeout=timeout)
+
+        with waiting_for_an_answer():
+            return await asyncio.wait_for(future, timeout=timeout)

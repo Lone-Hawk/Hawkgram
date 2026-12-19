@@ -37,7 +37,7 @@ from pyrogram.errors import (
     SecurityCheckMismatch, Unauthorized
 )
 from pyrogram.raw.all import layer
-from pyrogram.raw.core import TLObject, MsgContainer, Int, FutureSalts
+from pyrogram.raw.core import TLObject, MsgContainer, Int, FutureSalts, UnknownObject
 from .internals import MsgId, MsgFactory, Sequencer
 
 log = logging.getLogger(__name__)
@@ -56,6 +56,8 @@ class Session:
     MAX_RETRIES = 10
     ACKS_THRESHOLD = 10
     PING_INTERVAL = 5
+    # Seconds to wait before connecting again double with each attempt, up to this many
+    MAX_RETRY_DELAY = 15
     STORED_MSG_IDS_MAX_SIZE = 500
 
     TRANSPORT_ERRORS = {
@@ -117,11 +119,24 @@ class Session:
         self.packet_order = Sequencer()
 
         self.is_started = asyncio.Event()
+        # Set by stop(): a lost connection is then not replaced any more
+        self.is_stopped = False
+        self.restart_task = None
 
         self.loop = asyncio.get_event_loop()
 
     async def start(self):
+        """Connect, trying again for as long as Telegram can't be reached. Raises if Telegram refuses the client."""
+        self.is_stopped = False
+        await self._start()
+
+    async def _start(self, is_restart: bool = False):
+        attempt = 0
+
         while True:
+            attempt += 1
+            delay = min(2 ** (attempt - 1), self.MAX_RETRY_DELAY)
+
             self.connection = self.client.connection_factory(
                 dc_id=self.dc_id,
                 test_mode=self.test_mode,
@@ -164,37 +179,69 @@ class Session:
                 log.info("Session initialized: Layer %s", layer)
                 log.info("Device: %s - %s", self.client.device_model, self.client.app_version)
                 log.info("System: %s (%s)", self.client.system_version, self.client.lang_code)
-            except AuthKeyDuplicated as e:
-                await self.stop()
-                raise e
-            except (OSError, RPCError):
-                await self.stop()
+            except (FloodWait, FloodPremiumWait) as e:
+                await self._stop()
+                delay = e.value
+                error = e
+            except (OSError, InternalServerError, ServiceUnavailable) as e:
+                await self._stop()
+                error = e
+            except RPCError as e:
+                await self._stop()
+
+                # Telegram refuses the client (e.g. a wrong api_id): asking again doesn't change that. A client that was
+                # accepted before goes on trying, as nobody would see the error, unless its login is gone
+                if not is_restart or isinstance(e, (AuthKeyDuplicated, Unauthorized)):
+                    raise
+
+                error = e
             except Exception as e:
-                await self.stop()
+                await self._stop()
                 raise e
             else:
                 break
+
+            # Connecting again at once, forever, kept the CPU and the network busy and could get the client limited
+            (log.warning if attempt >= 3 else log.info)(
+                "[%s] Connecting failed, trying again in %s seconds: %s",
+                self.client.name, delay, str(error) or repr(error)
+            )
+            await asyncio.sleep(delay)
 
         self.is_started.set()
 
         log.info("Session started")
 
     async def stop(self):
+        self.is_stopped = True
+
+        # Reconnecting would leave a new connection open behind a stopped session. (The disconnect handler runs while
+        # reconnecting, and may be what stops the client: the task can't wait for itself.)
+        if self.restart_task is not None and self.restart_task is not asyncio.current_task():
+            self.restart_task.cancel()
+            await asyncio.wait([self.restart_task])
+
+        await self._stop()
+
+    async def _stop(self):
         self.is_started.clear()
 
         self.stored_msg_ids.clear()
 
         self.ping_task_event.set()
 
+        # Unlike awaiting the tasks, this doesn't cancel them when the restart doing it is cancelled
         if self.ping_task is not None:
-            await self.ping_task
+            await asyncio.wait([self.ping_task])
 
         self.ping_task_event.clear()
 
         await self.connection.close()
 
         if self.recv_task:
-            await self.recv_task
+            await asyncio.wait([self.recv_task])
+            # Raises the error that ended it, e.g. for a login that doesn't exist any more
+            self.recv_task.result()
 
         if not self.is_media and callable(self.client.disconnect_handler):
             try:
@@ -205,8 +252,38 @@ class Session:
         log.info("Session stopped")
 
     async def restart(self):
-        await self.stop()
-        await self.start()
+        """Replace the connection. Does nothing once the session is stopped"""
+        task = self.start_restart()
+
+        if task is not None:
+            await asyncio.shield(task)
+
+    def start_restart(self) -> Optional[asyncio.Task]:
+        """Replace the connection in the background, unless that is already being done.
+
+        A lost connection is noticed in several places, e.g. when receiving and when sending a ping. Each of them
+        used to reconnect, which left connections open that nothing used or closed.
+        """
+        if self.is_stopped:
+            return None
+
+        if self.restart_task is None or self.restart_task.done():
+            self.restart_task = self.loop.create_task(self._restart())
+            # Logged by _restart: asyncio doesn't need to report it once more when nobody waits for the task
+            self.restart_task.add_done_callback(lambda task: task.cancelled() or task.exception())
+
+        return self.restart_task
+
+    async def _restart(self):
+        try:
+            await self._stop()
+
+            # The disconnect handler may have stopped the client
+            if not self.is_stopped:
+                await self._start(is_restart=True)
+        except Exception as e:
+            log.error("[%s] Unable to reconnect: %s", self.client.name, str(e) or repr(e))
+            raise
 
     async def handle_packet(self, packet):
         # recv_worker starts a task for each packet, and tasks start in the order they were created: the turn is taken
@@ -234,7 +311,7 @@ class Session:
             return
         except ValueError as e:
             log.debug(e)
-            self.loop.create_task(self.restart())
+            self.start_restart()
             return
 
         # The msg_id checks below compare each message with the ones before it, and updates are passed on in order
@@ -309,6 +386,11 @@ class Session:
             if isinstance(msg.body, raw.types.NewSessionCreated):
                 continue
 
+            if isinstance(msg.body, UnknownObject):
+                # It is acknowledged like any other: Telegram would send it again until it is
+                log.warning("Ignoring a message with an unknown constructor: %s", hex(msg.body.constructor))
+                continue
+
             msg_id = Session.answered_msg_id(msg.body)
 
             if msg_id is None and self.client is not None:
@@ -363,7 +445,7 @@ class Session:
                     ), False
                 )
             except OSError:
-                self.loop.create_task(self.restart())
+                self.start_restart()
                 break
             except RPCError:
                 pass
@@ -392,7 +474,7 @@ class Session:
                     )
 
                 if self.is_started.is_set():
-                    self.loop.create_task(self.restart())
+                    self.start_restart()
 
                 break
 

@@ -25,6 +25,20 @@ from .primitives.int import Int, Long
 from .tl_object import TLObject
 
 
+class UnknownObject(TLObject):
+    """Takes the place of a message's body that contains a constructor this layer doesn't know.
+
+    Only the constructor is kept: the content is private data and must not end up in logs.
+    """
+
+    __slots__ = ["constructor"]
+
+    QUALNAME = "UnknownObject"
+
+    def __init__(self, constructor: int):
+        self.constructor = constructor
+
+
 class Message(TLObject):
     ID = 0x5BB8E511  # hex(crc32(b"message msg_id:long seqno:int bytes:int body:Object = Message"))
 
@@ -45,7 +59,14 @@ class Message(TLObject):
         length = Int.read(data)
         body = data.read(length)
 
-        return Message(TLObject.read(BytesIO(body)), msg_id, seq_no, length)
+        # The length says where the next message starts, so one that can't be read doesn't affect the others in its
+        # container. It used to take them all with it, e.g. the answers to requests
+        try:
+            body = TLObject.read(BytesIO(body))
+        except KeyError as e:
+            body = UnknownObject(e.args[0])
+
+        return Message(body, msg_id, seq_no, length)
 
     def write(self, *args: Any) -> bytes:
         b = BytesIO()
