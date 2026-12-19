@@ -3,6 +3,17 @@
 What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
 [README](README.md) has an overview of what it does differently.
 
+## Hawkgram 1.9.1: handlers that are normal functions
+
+- **Handlers that are normal functions (`def`) work.** In handlers for messages, business messages, button presses,
+  errors, disconnections and next steps, calls such as `message.reply("Hi")` did nothing, and the handler ended with a
+  `TypeError`. They now run in a thread, so they can also block without stopping the bot. If such a function starts tasks
+  itself, with `asyncio.create_task`, make it `async def`: there is no event loop in its thread.
+- **Normal functions also work in programs started with `asyncio.run`.** Their calls used the wrong event loop there, in
+  all kinds of handlers.
+- **Normal functions can hold conversations.** They can use `ask` in many chats at once, and `stop()` ends those
+  that still wait for an answer, with an `asyncio.CancelledError`.
+
 ## Hawkgram 1.9.0: reliability and security
 
 - **Restricting a member to text messages works.** `ChatPermissions(can_send_messages=True)`, the example in the docs,

@@ -24,6 +24,7 @@ import inspect
 import threading
 
 from pyrogram import types, utils
+from pyrogram.handler_threads import current_handler_thread
 from pyrogram.methods import Methods
 from pyrogram.methods.utilities import idle as idle_module, compose as compose_module
 
@@ -53,6 +54,14 @@ def async_to_sync(obj, name):
     @functools.wraps(function)
     def async_to_sync_wrap(*args, **kwargs):
         coroutine = function(*args, **kwargs)
+
+        # In a handler that is a normal function
+        if handler_thread := current_handler_thread():
+            if inspect.iscoroutine(coroutine):
+                return handler_thread.wait_for(coroutine)
+
+            if inspect.isasyncgen(coroutine):
+                return handler_thread.iterate(coroutine)
 
         loop = utils.get_event_loop()
 

@@ -37,6 +37,7 @@ from pyrogram.errors import (
     ServiceUnavailable, BadMsgNotification, RandomIdDuplicate,
     SecurityCheckMismatch, Unauthorized
 )
+from pyrogram.handler_threads import call_handler
 from pyrogram.raw.all import layer
 from pyrogram.raw.core import TLObject, MsgContainer, Int, FutureSalts, UnknownObject
 from .internals import MsgId, MsgFactory, Sequencer
@@ -291,7 +292,7 @@ class Session:
 
         if not self.is_media and callable(self.client.disconnect_handler):
             try:
-                await self.client.disconnect_handler(self.client)
+                await call_handler(self.client, self.client.disconnect_handler)
             except Exception as e:
                 log.exception(e)
 

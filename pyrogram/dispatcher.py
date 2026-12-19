@@ -19,13 +19,13 @@
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
 import asyncio
-import inspect
 import logging
 from collections import OrderedDict
 from typing import Any
 
 import pyrogram
 from pyrogram import raw, types, utils
+from pyrogram.handler_threads import call_handler
 from pyrogram.waiting import Handling, current_handling
 from pyrogram.handlers import (
   BotBusinessConnectHandler,
@@ -633,15 +633,7 @@ class Dispatcher:
         return None
 
     async def _execute_handler(self, handler, *args: Any):
-        if inspect.iscoroutinefunction(handler.callback):
-            await handler.callback(self.client, *args)
-        else:
-            await self.loop.run_in_executor(
-                self.client.executor,
-                handler.callback,
-                self.client,
-                *args
-            )
+        await call_handler(self.client, handler.callback, *args)
 
     async def _handle_exception(
         self, parsed_update: types.Update, exception: Exception,

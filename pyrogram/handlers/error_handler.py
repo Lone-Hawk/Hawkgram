@@ -23,6 +23,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Callable
 
+from pyrogram.handler_threads import call_handler
 from .handler import Handler
 
 import pyrogram
@@ -72,7 +73,7 @@ class ErrorHandler(Handler):
 
     async def check(self, client: pyrogram.Client, update: Update, exception: Exception) -> bool:
         if isinstance(exception, self.exceptions):
-            await self.callback(client, update, exception)
+            await call_handler(client, self.callback, update, exception)
             return True
         return False
 

@@ -23,6 +23,7 @@ import pyrogram
 
 from pyrogram.types import Message, Identifier
 
+from pyrogram.handler_threads import call_handler
 from .handler import Handler
 
 
@@ -143,13 +144,10 @@ class MessageHandler(Handler):
 
                 raise pyrogram.StopPropagation
             elif listener.callback:
-                if iscoroutinefunction(listener.callback):
-                    await listener.callback(client, message, *args)
-                else:
-                    listener.callback(client, message, *args)
+                await call_handler(client, listener.callback, message, *args)
 
                 raise pyrogram.StopPropagation
             else:
                 raise ValueError("Listener must have either a future or a callback")
         else:
-            await self.original_callback(client, message, *args)
+            await call_handler(client, self.original_callback, message, *args)

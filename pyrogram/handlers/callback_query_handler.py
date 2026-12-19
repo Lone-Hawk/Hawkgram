@@ -26,6 +26,7 @@ import pyrogram
 from pyrogram.utils import PyromodConfig
 from pyrogram.types import CallbackQuery, Identifier, Listener
 
+from pyrogram.handler_threads import call_handler
 from .handler import Handler
 
 
@@ -196,13 +197,10 @@ class CallbackQueryHandler(Handler):
 
                 raise pyrogram.StopPropagation
             elif listener.callback:
-                if iscoroutinefunction(listener.callback):
-                    await listener.callback(client, query, *args)
-                else:
-                    listener.callback(client, query, *args)
+                await call_handler(client, listener.callback, query, *args)
 
                 raise pyrogram.StopPropagation
             else:
                 raise ValueError("Listener must have either a future or a callback")
         else:
-            await self.original_callback(client, query, *args)
+            await call_handler(client, self.original_callback, query, *args)

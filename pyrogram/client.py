@@ -274,6 +274,9 @@ class Client(Methods):
     DOWNLOAD_CONNECTIONS = None
     MEDIA_SESSION_IDLE_TIMEOUT = 10 * 60
     MAX_QUEUED_UPDATES = 20000
+    # More than there are workers: each open conversation of a handler that is a normal function keeps a thread, and the
+    # answers may need another one
+    MAX_HANDLER_THREADS = 1000
     # Idle media sessions are looked for every this many seconds, or more often for a shorter timeout
     MEDIA_SESSION_CHECK_INTERVAL = 60
 
@@ -389,6 +392,8 @@ class Client(Methods):
         self.max_business_user_connection_cache_size = max_business_user_connection_cache_size
 
         self.executor = ThreadPoolExecutor(self.workers, thread_name_prefix="Handler")
+        # For handlers that are normal functions (see pyrogram.handler_threads). Threads are only started when needed
+        self.handler_executor = ThreadPoolExecutor(self.MAX_HANDLER_THREADS, thread_name_prefix="FunctionHandler")
 
         if storage:
             self.storage = storage

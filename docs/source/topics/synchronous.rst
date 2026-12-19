@@ -72,6 +72,9 @@ possible.
     def handler2(client, message):
         message.forward("me")
 
+Synchronous handlers run in a thread of their own, so they may also use blocking code, such as ``time.sleep()`` or a library
+that isn't async.
+
 uvloop usage
 ------------
 
