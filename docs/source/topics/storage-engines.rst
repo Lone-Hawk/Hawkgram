@@ -21,7 +21,7 @@ authorization process from scratch each time, Hawkgram needs to store the genera
 Different Storage Engines
 -------------------------
 
-Hawkgram offers two different types of storage engines: a **File Storage** and a **Memory Storage**.
+Hawkgram offers three types of storage engines: a **File Storage**, a **Memory Storage** and a **MongoDB Storage**.
 These engines are well integrated in the framework and require a minimal effort to set up. Here's how they work:
 
 File Storage

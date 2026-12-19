@@ -43,11 +43,13 @@ name), and gets:
    are private to their owner, incoming data is checked before it's trusted, the key exchange uses Telegram's current
    encryption, user text can't inject HTML or Markdown when a bot sends it back, and logs hold no secrets.
 3. **Nothing sent or paid twice.** Payments are never retried automatically, gift and payment methods only spend the
-   Stars you allow, and you can give a message your own ID so that a retried send can't post it twice.
+   Stars you allow, subscriptions need your consent, and you can give a message your own ID so that a retried send can't
+   post it twice.
 4. **Much faster file transfers.** Big uploads and downloads use many connections at once (one benchmark went from
    about 4 to 19 MiB/s), flood waits no longer fail a transfer, and a broken download is never saved as complete.
-5. **Things that were broken work.** Forum topics, chat ownership transfer, business accounts, media albums,
-   Python 3.14's event loops and computers with a wrong clock, among dozens of other fixes.
+5. **Bots that keep running.** Lost connections and missed updates are recovered, open conversations don't block other
+   users, and a flood of updates can't use up all memory. Forum topics, business accounts, media albums, restricting
+   members and Python 3.14's event loops work, among dozens of other fixes.
 
 The details are in the [changelog](https://github.com/Lone-Hawk/Hawkgram/blob/main/CHANGELOG.md).
 

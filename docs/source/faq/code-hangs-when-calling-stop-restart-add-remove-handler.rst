@@ -1,12 +1,21 @@
 Code hangs when calling stop, restart, add/remove_handler
 =========================================================
 
-You tried to ``.stop()``, ``.restart()``, ``.add_handler()`` or ``.remove_handler()`` inside a running handler, but
-that can't be done because the way Hawkgram deals with handlers would make it hang.
+Up to Hawkgram 1.8.1, a handler that called ``.stop()`` or ``.restart()`` without ``block=False`` waited for itself and
+never finished. This doesn't happen any more: since 1.9.0 a handler can call them like any other method.
 
-When calling one of the methods above inside an event handler, Hawkgram needs to wait for all running handlers to finish
-in order to continue. Since your handler is blocking the execution by waiting for the called method to finish
-and since Hawkgram needs to wait for your handler to finish, you are left with a deadlock.
+.. code-block:: python
 
-The solution to this problem is to pass ``block=False`` to such methods so that they return immediately and the actual
-code called asynchronously.
+    @app.on_message(filters.command("stop") & filters.me)
+    async def stop(client, message):
+        await message.reply("Bye!")
+        await client.stop()
+
+Some things to know:
+
+- ``.stop()`` lets the other running handlers finish first, for at most 30 seconds. Handlers that only wait for an answer,
+  for example with ``ask``, get an ``asyncio.CancelledError`` instead, because nobody can answer them any more.
+- ``.add_handler()`` and ``.remove_handler()`` return immediately. The change is made as soon as no handler is running;
+  handlers that only wait for an answer don't count.
+- ``.stop()`` removes the handlers. After ``.restart()``, or stopping and starting the same client, add them again.
+  Handlers from :doc:`plugins <../topics/smart-plugins>` are loaded again for you.

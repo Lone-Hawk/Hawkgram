@@ -16,3 +16,5 @@ noticeable, especially if you are among the lower end of the priority list:
 4. Mentioned users.
 5. Recent online users.
 6. Everyone else.
+
+If it is slow everywhere, your handlers may take too long. See :ref:`workers-and-waiting-updates`.

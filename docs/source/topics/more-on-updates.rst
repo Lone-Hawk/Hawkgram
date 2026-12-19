@@ -11,6 +11,29 @@ Here we'll show some advanced usages when working with :doc:`update handlers <..
 
 -----
 
+.. _workers-and-waiting-updates:
+
+Workers and Waiting Updates
+---------------------------
+
+Updates are handled by a fixed number of workers, each taking one update at a time. Set the number with the ``workers``
+parameter of :obj:`~pyrogram.Client`. While all of them are busy, new updates wait:
+
+- **Conversations don't keep a worker busy.** When a handler waits for an answer with ``ask``, ``listen``,
+  ``wait_for_message`` or ``wait_for_callback_query``, another worker takes over until the answer comes.
+- **At most 20,000 updates wait.** If more come in, new ones are dropped, and the log says ``The queue of updates is
+  full``. Your handlers are then too slow for the number of updates: make them faster, or use more workers. You can change
+  the limit with the ``max_queued_updates`` parameter; ``None`` removes it, but then a flood of updates can use up all
+  memory.
+
+.. code-block:: python
+
+    app = Client("my_account", workers=50, max_queued_updates=50000)
+
+.. tip::
+
+    Never use blocking calls such as ``time.sleep()`` in ``async`` handlers: they stop all workers at once.
+
 Handler Groups
 --------------
 
@@ -136,7 +159,7 @@ Example with ``raise StopPropagation``:
 
 
     @app.on_message(filters.private, group=1)
-    async ef _(client, message):
+    async def _(client, message):
         print(1)
         raise StopPropagation
 

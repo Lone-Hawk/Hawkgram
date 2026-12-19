@@ -70,7 +70,7 @@ To strictly use this mode, pass :obj:`~pyrogram.enums.HTML` to the *parse_mode* 
 
     <a href="tg://user?id=123456789">inline mention</a>
 
-    <emoji id="12345678901234567890">🔥</emoji>
+    <emoji id="5368324170671202286">🔥</emoji>
 
     <code>inline fixed-width code</code>
 
@@ -156,7 +156,7 @@ To strictly use this mode, pass :obj:`~pyrogram.enums.ParseMode.MARKDOWN` to the
 
     [text user mention](tg://user?id=123456789)
 
-    ![🔥](tg://emoji?id=12345678901234567890)
+    ![🔥](tg://emoji?id=5368324170671202286)
 
     `inline fixed-width code`
 
