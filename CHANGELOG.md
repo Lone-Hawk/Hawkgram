@@ -3,6 +3,11 @@
 What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
 [README](README.md) has an overview of what it does differently.
 
+## Hawkgram 1.11.1: connections lost while starting
+
+- **A connection lost at the moment it is ready is replaced at once.** Hawkgram went on using it until the next ping, up
+  to 5 seconds later. Requests failed over and over in the meantime, so a big download could run out of retries and stop.
+
 ## Hawkgram 1.11.0: everything about HTML widgets
 
 - **You can follow changes of HTML widgets.** `on_widget_data_updated` runs when the data of a widget changes, in a

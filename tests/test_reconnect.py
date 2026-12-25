@@ -221,6 +221,28 @@ async def test_overlapping_restarts_open_one_connection(telegram):
 
 
 @pytest.mark.asyncio
+async def test_a_connection_lost_while_starting_is_replaced(telegram):
+    answer = telegram.answer
+
+    def answer_and_drop(message):
+        # The answer that completes the start still arrives, but nothing after it does
+        if isinstance(message.body, F.InvokeWithLayer) and len(telegram.connections) == 1:
+            asyncio.get_running_loop().call_soon(telegram.connections[0].drop)
+
+        return answer(message)
+
+    telegram.answer = answer_and_drop
+    session = telegram.session()
+    await asyncio.wait_for(session.start(), 5)
+
+    assert len(telegram.connections) == 2
+    assert telegram.open == [session.connection]
+    # The session used to start on the dead connection, which only the next ping noticed, after 5 seconds. Requests
+    # used up their retries in the meantime
+    assert isinstance(await asyncio.wait_for(session.invoke(F.Ping(ping_id=5), retries=0), 1), T.Pong)
+
+
+@pytest.mark.asyncio
 async def test_a_session_stopped_while_it_reconnects_stays_stopped(telegram):
     session = telegram.session()
     await session.start()

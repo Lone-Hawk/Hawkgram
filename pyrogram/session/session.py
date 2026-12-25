@@ -189,6 +189,11 @@ class Session:
                         timeout=self.START_TIMEOUT
                     )
 
+                # Lost right after the last answer: recv_worker leaves reconnecting to this method until the session is
+                # started. Only the next ping noticed it, while requests used up their retries on the dead connection
+                if self.recv_task.done():
+                    raise ConnectionError("The connection was lost while the session was starting")
+
                 self.ping_task = self.loop.create_task(self.ping_worker())
 
                 log.info("Session initialized: Layer %s", layer)
