@@ -16,11 +16,14 @@
 #
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
+from typing import Optional
+
 import pyrogram
+from pyrogram import enums, raw
 
 from ..object import Object
+from .button_style import read_button_style, write_button_style
 
-from pyrogram import raw
 
 class InlineKeyboardButtonBuy(Object):
     """One button of the inline keyboard.
@@ -30,24 +33,39 @@ class InlineKeyboardButtonBuy(Object):
         text (``str``):
             Text of the button. If none of the optional fields are used, it will be sent as a message when
             the button is pressed.
+
+        style (:obj:`~pyrogram.enums.ButtonStyle`, *optional*):
+            Style of the button.
+
+        icon_custom_emoji_id (``str``, *optional*):
+            Identifier of the custom emoji that must be shown on the button.
     """
 
     def __init__(
         self,
-        text: str
+        text: str,
+        style: "enums.ButtonStyle" = enums.ButtonStyle.DEFAULT,
+        icon_custom_emoji_id: Optional[str] = None
     ):
         super().__init__()
 
         self.text = str(text)
+        self.style = style
+        self.icon_custom_emoji_id = icon_custom_emoji_id
 
     @staticmethod
     def read(b):
+        style, icon_custom_emoji_id = read_button_style(b.style)
+
         return InlineKeyboardButtonBuy(
-            text=b.text
+            text=b.text,
+            style=style,
+            icon_custom_emoji_id=icon_custom_emoji_id
         )
 
     async def write(self, _: "pyrogram.Client"):
         return raw.types.KeyboardInlineButton(
             text=self.text,
-            type=raw.types.InlineButtonTypeBuy()
+            type=raw.types.InlineButtonTypeBuy(),
+            style=write_button_style(self.style, self.icon_custom_emoji_id)
         )

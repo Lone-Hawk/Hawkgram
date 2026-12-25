@@ -46,6 +46,8 @@ from .create_managed_bot import CreateManagedBot
 from .get_managed_bot_access_settings import GetManagedBotAccessSettings
 from .get_managed_bot_token import GetManagedBotToken
 from .set_managed_bot_access_settings import SetManagedBotAccessSettings
+from .get_prepared_keyboard_button import GetPreparedKeyboardButton
+from .save_prepared_keyboard_button import SavePreparedKeyboardButton
 
 
 class Bots(
@@ -77,5 +79,7 @@ class Bots(
     GetManagedBotAccessSettings,
     GetManagedBotToken,
     SetManagedBotAccessSettings,
+    GetPreparedKeyboardButton,
+    SavePreparedKeyboardButton,
 ):
     pass

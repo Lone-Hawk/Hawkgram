@@ -39,6 +39,7 @@ from .game_high_score import GameHighScore
 from .inline_keyboard_button import InlineKeyboardButton
 from .inline_keyboard_markup import InlineKeyboardMarkup
 from .keyboard_button import KeyboardButton
+from .keyboard_button_poll_type import KeyboardButtonPollType
 from .inline_keyboard_button_buy import InlineKeyboardButtonBuy
 from .login_url import LoginUrl
 from .menu_button import MenuButton
@@ -49,6 +50,7 @@ from .reply_keyboard_markup import ReplyKeyboardMarkup
 from .reply_keyboard_remove import ReplyKeyboardRemove
 from .request_peer_type_channel import RequestPeerTypeChannel
 from .request_peer_type_chat import RequestPeerTypeChat
+from .request_peer_type_managed_bot import RequestPeerTypeManagedBot
 from .request_peer_type_user import RequestPeerTypeUser
 from .requested_chat import RequestedChat
 from .requested_chats import RequestedChats
@@ -77,10 +79,12 @@ __all__ = [
     "InlineKeyboardButtonBuy",
     "InlineKeyboardMarkup",
     "KeyboardButton",
+    "KeyboardButtonPollType",
     "ReplyKeyboardMarkup",
     "ReplyKeyboardRemove",
     "RequestPeerTypeChannel",
     "RequestPeerTypeChat",
+    "RequestPeerTypeManagedBot",
     "RequestPeerTypeUser",
     "RequestedChats",
     "RequestedChat",

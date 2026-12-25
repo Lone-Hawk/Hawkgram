@@ -45,6 +45,9 @@ class SwitchInlineQueryChosenChat(Object):
 
         allow_channel_chats (``bool``, *optional*):
             Pass True to allow channels.
+
+        allow_same_bot_chat (``bool``, *optional*):
+            Pass True to allow the private chat with the bot that sent the button.
     """
 
     def __init__(
@@ -53,11 +56,13 @@ class SwitchInlineQueryChosenChat(Object):
         allow_user_chats: bool = False,
         allow_bot_chats: bool = False,
         allow_group_chats: bool = False,
-        allow_channel_chats: bool = False
+        allow_channel_chats: bool = False,
+        allow_same_bot_chat: bool = False
     ):
         super().__init__()
 
-        if not (allow_user_chats or allow_bot_chats or allow_group_chats or allow_channel_chats):
+        if not (allow_user_chats or allow_bot_chats or allow_group_chats or allow_channel_chats
+                or allow_same_bot_chat):
             raise ValueError("Allow at least one kind of chat")
 
         self.query = query
@@ -65,6 +70,7 @@ class SwitchInlineQueryChosenChat(Object):
         self.allow_bot_chats = allow_bot_chats
         self.allow_group_chats = allow_group_chats
         self.allow_channel_chats = allow_channel_chats
+        self.allow_same_bot_chat = allow_same_bot_chat
 
     @staticmethod
     def _parse(button_type: "raw.types.InlineButtonTypeSwitchInline") -> Optional["SwitchInlineQueryChosenChat"]:
@@ -76,7 +82,8 @@ class SwitchInlineQueryChosenChat(Object):
             allow_group_chats=bool(
                 kinds & {raw.types.InlineQueryPeerTypeChat, raw.types.InlineQueryPeerTypeMegagroup}
             ),
-            allow_channel_chats=raw.types.InlineQueryPeerTypeBroadcast in kinds
+            allow_channel_chats=raw.types.InlineQueryPeerTypeBroadcast in kinds,
+            allow_same_bot_chat=raw.types.InlineQueryPeerTypeSameBotPM in kinds
         )
 
         return SwitchInlineQueryChosenChat(button_type.query, **allowed) if any(allowed.values()) else None
@@ -95,5 +102,8 @@ class SwitchInlineQueryChosenChat(Object):
 
         if self.allow_channel_chats:
             peer_types.append(raw.types.InlineQueryPeerTypeBroadcast())
+
+        if self.allow_same_bot_chat:
+            peer_types.append(raw.types.InlineQueryPeerTypeSameBotPM())
 
         return raw.types.InlineButtonTypeSwitchInline(query=self.query, peer_types=peer_types)

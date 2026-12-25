@@ -3,6 +3,28 @@
 What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
 [README](README.md) has an overview of what it does differently.
 
+## Hawkgram 1.10.0: every kind of keyboard button
+
+- **Every kind of keyboard button has a high-level form.** You no longer need `pyrogram.raw` for:
+  - inline buttons that do nothing: `InlineKeyboardButton("Sold out", disabled=True)`;
+  - buttons that ask for a poll: `KeyboardButton("Poll", request_poll=KeyboardButtonPollType())`, optionally only a quiz
+    or only a regular poll;
+  - buttons that ask the user to create a bot managed by yours: `request_managed_bot=RequestPeerTypeManagedBot(...)`;
+  - `style` and `icon_custom_emoji_id` on `KeyboardButton` and `InlineKeyboardButtonBuy`;
+  - `force_reply` on `ReplyKeyboardMarkup` and `InlineKeyboardMarkup`;
+  - `allow_same_bot_chat` in `SwitchInlineQueryChosenChat`.
+- **Bots can prepare buttons for their Mini Apps.** `save_prepared_keyboard_button` stores a button that asks for a user,
+  a chat or a new bot, and `get_prepared_keyboard_button` gets it from a user account.
+- **Received keyboards can be sent again.** Buttons of a type Hawkgram doesn't know were read as `None`, and buttons that
+  ask for a chat with certain admin rights kept raw objects; sending either crashed. Unknown inline buttons are now read
+  as disabled ones, and other unknown buttons as their text. Buttons that ask for users or chats also keep their
+  `button_id`, and buttons with both a color and an icon keep the icon.
+- **Buttons ask for the right admin rights.** For `user_privileges` and `bot_privileges`, "edit stories" was taken from
+  "post stories", and the rights to manage topics and direct messages were ignored.
+- **`message.click("label")` works on reply keyboards.** It raised `AttributeError` when the keyboard had plain buttons.
+  Buttons that share something, such as a contact, now raise `ValueError` because `click` can't press them.
+- **An inline button without an action gives a clear error.** It now raises `ValueError` with the text of the button.
+
 ## Hawkgram 1.9.1: handlers that are normal functions
 
 - **Handlers that are normal functions (`def`) work.** In handlers for messages, business messages, button presses,

@@ -66,3 +66,31 @@ like send_audio(), send_document(), send_location(), etc...
 
 
     app.run(main())
+
+Other kinds of buttons
+----------------------
+
+Buttons can also have a color and a custom emoji, do nothing, or ask the user for something. Buttons that ask for
+something only work in private chats.
+
+.. code-block:: python
+
+    from pyrogram import enums
+    from pyrogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, KeyboardButton, KeyboardButtonPollType,
+                                ReplyKeyboardMarkup, RequestPeerTypeManagedBot, RequestPeerTypeUser)
+
+    inline_keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("Delete", callback_data="delete", style=enums.ButtonStyle.DANGER)],
+        [InlineKeyboardButton("Sold out", disabled=True)]  # Does nothing
+    ])
+
+    reply_keyboard = ReplyKeyboardMarkup([
+        [KeyboardButton("Yes", style=enums.ButtonStyle.SUCCESS)],
+        [KeyboardButton("Create a quiz", request_poll=KeyboardButtonPollType(enums.PollType.QUIZ))],
+        [KeyboardButton("Choose a friend", request_user=RequestPeerTypeUser(button_id=1))],
+        [KeyboardButton("Create a bot", request_managed_bot=RequestPeerTypeManagedBot(
+            button_id=2, suggested_name="My helper"))]
+    ])
+
+To let a Mini App show a button that asks for a user, a chat or a new bot, store it with
+:meth:`~pyrogram.Client.save_prepared_keyboard_button`.

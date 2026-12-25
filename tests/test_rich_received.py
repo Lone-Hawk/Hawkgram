@@ -392,6 +392,7 @@ async def test_every_method_sends_received_messages_in_their_input_form(client):
     ({"allow_bot_chats": True}, [T.InlineQueryPeerTypeBotPM()]),
     ({"allow_group_chats": True}, [T.InlineQueryPeerTypeChat(), T.InlineQueryPeerTypeMegagroup()]),
     ({"allow_channel_chats": True}, [T.InlineQueryPeerTypeBroadcast()]),
+    ({"allow_same_bot_chat": True}, [T.InlineQueryPeerTypeSameBotPM()]),
 ])
 @pytest.mark.asyncio
 async def test_chosen_chat_buttons(client, kwargs, expected):
@@ -405,7 +406,8 @@ async def test_chosen_chat_buttons(client, kwargs, expected):
     read = types.InlineKeyboardButton.read(wire(keyboard))
     assert read.switch_inline_query is None
     assert read.switch_inline_query_chosen_chat.query == "cats"
-    for name in ("allow_user_chats", "allow_bot_chats", "allow_group_chats", "allow_channel_chats"):
+    for name in ("allow_user_chats", "allow_bot_chats", "allow_group_chats", "allow_channel_chats",
+                 "allow_same_bot_chat"):
         assert getattr(read.switch_inline_query_chosen_chat, name) is (name in kwargs)
 
 
@@ -415,10 +417,13 @@ def test_chosen_chat_needs_a_kind():
 
 
 def test_inline_buttons_without_known_kinds_are_read_as_before():
-    for peer_types in (None, [T.InlineQueryPeerTypeSameBotPM()]):
+    class NewPeerType:
+        """A kind of chat of a newer layer."""
+
+    for peer_types in ([], [NewPeerType()]):
         button = T.KeyboardInlineButton(text="x", type=T.InlineButtonTypeSwitchInline(query="q",
                                                                                      peer_types=peer_types))
-        read = types.InlineKeyboardButton.read(wire(button))
+        read = types.InlineKeyboardButton.read(button)
         assert read.switch_inline_query == "q" and read.switch_inline_query_chosen_chat is None
 
 

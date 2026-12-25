@@ -25,6 +25,7 @@ from pyrogram import raw
 from pyrogram import types
 from pyrogram import enums
 from ..object import Object
+from .button_style import read_button_style, write_button_style
 
 
 class InlineKeyboardButton(Object):
@@ -87,6 +88,10 @@ class InlineKeyboardButton(Object):
 
         switch_inline_query_chosen_chat (:obj:`~pyrogram.types.SwitchInlineQueryChosenChat`, *optional*):
             Like *switch_inline_query*, but the user can only choose from some kinds of chat.
+
+        disabled (``bool``, *optional*):
+            Pass True for a button that does nothing. Received buttons of a type that Hawkgram doesn't know yet are
+            also read as disabled ones.
     """
 
     def __init__(
@@ -104,7 +109,8 @@ class InlineKeyboardButton(Object):
         copy_text: Optional[str] = None,
         icon_custom_emoji_id: Optional[str] = None,
         style: "enums.ButtonStyle" = enums.ButtonStyle.DEFAULT,
-        switch_inline_query_chosen_chat: Optional["types.SwitchInlineQueryChosenChat"] = None
+        switch_inline_query_chosen_chat: Optional["types.SwitchInlineQueryChosenChat"] = None,
+        disabled: Optional[bool] = None
     ):
         super().__init__()
 
@@ -122,24 +128,13 @@ class InlineKeyboardButton(Object):
         self.icon_custom_emoji_id = icon_custom_emoji_id
         self.style = style
         self.switch_inline_query_chosen_chat = switch_inline_query_chosen_chat
+        self.disabled = disabled
 
     @staticmethod
     def read(b: "raw.types.KeyboardInlineButton"):
-        raw_style: "raw.types.KeyboardButtonStyle" = getattr(b, "style", None)
         button_type = b.type
-        button_style = enums.ButtonStyle.DEFAULT
-        icon_custom_emoji_id = None
+        button_style, icon_custom_emoji_id = read_button_style(b.style)
 
-        if raw_style is not None:
-            if raw_style.bg_primary:
-                button_style = enums.ButtonStyle.PRIMARY
-            elif raw_style.bg_danger:
-                button_style = enums.ButtonStyle.DANGER
-            elif raw_style.bg_success:
-                button_style = enums.ButtonStyle.SUCCESS
-            elif raw_style.icon:
-                icon_custom_emoji_id = str(raw_style.icon)
-                
         if isinstance(button_type, raw.types.InlineButtonTypeCallback):
             # Try decode data to keep it as string, but if fails, fallback to bytes so we don't lose any information,
             # instead of decoding by ignoring/replacing errors.
@@ -228,14 +223,17 @@ class InlineKeyboardButton(Object):
         if isinstance(button_type, raw.types.InlineButtonTypeBuy):
             return types.InlineKeyboardButtonBuy.read(b)
 
+        # Disabled buttons, and types of newer layers, which can't be used either
+        return InlineKeyboardButton(
+            text=b.text,
+            disabled=True,
+            style=button_style,
+            icon_custom_emoji_id=icon_custom_emoji_id
+        )
+
     async def write(self, client: "pyrogram.Client"):
-        style = raw.types.KeyboardButtonStyle(
-            bg_primary=self.style == enums.ButtonStyle.PRIMARY,
-            bg_danger=self.style == enums.ButtonStyle.DANGER,
-            bg_success=self.style == enums.ButtonStyle.SUCCESS,
-            icon=int(self.icon_custom_emoji_id) if self.icon_custom_emoji_id is not None else None
-        ) if self.style != enums.ButtonStyle.DEFAULT or self.icon_custom_emoji_id is not None else None
-        
+        style = write_button_style(self.style, self.icon_custom_emoji_id)
+
         if self.callback_data is not None:
             # Telegram only wants bytes, but we are allowed to pass strings too, for convenience.
             data = bytes(self.callback_data, "utf-8") if isinstance(self.callback_data, str) else self.callback_data
@@ -318,4 +316,13 @@ class InlineKeyboardButton(Object):
                 type=raw.types.InlineButtonTypeCopy(copy_text=self.copy_text),
                 style=style
             )
-          
+
+        if self.disabled:
+            return raw.types.KeyboardInlineButton(
+                text=self.text,
+                type=raw.types.InlineButtonTypeDisabled(),
+                style=style
+            )
+
+        raise ValueError(f"The inline button {self.text!r} does nothing: use one of the optional fields, "
+                         f"or disabled=True if that's intended")

@@ -18,9 +18,10 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Hawkgram.  If not, see <http://www.gnu.org/licenses/>.
 
-from pyrogram import raw, types
+from pyrogram import enums, raw, types
 from ..object import Object
-from typing import Union
+from .button_style import read_button_style, write_button_style
+from typing import Optional, Union
 
 class KeyboardButton(Object):
     """One button of the reply keyboard.
@@ -53,6 +54,19 @@ class KeyboardButton(Object):
             button is pressed. The Web App will be able to send a “web_app_data” service message. Available in private
             chats only.
 
+        request_poll (:obj:`~pyrogram.types.KeyboardButtonPollType`, *optional*):
+            If specified, the user will be asked to create a poll and send it to the bot when the button is pressed.
+            Available in private chats only.
+
+        request_managed_bot (:obj:`~pyrogram.types.RequestPeerTypeManagedBot`, *optional*):
+            If specified, the user will be asked to create a bot that is managed by the current bot when the button
+            is pressed. Available in private chats only.
+
+        style (:obj:`~pyrogram.enums.ButtonStyle`, *optional*):
+            Style of the button.
+
+        icon_custom_emoji_id (``str``, *optional*):
+            Identifier of the custom emoji that must be shown on the button.
     """
 
     def __init__(
@@ -62,7 +76,11 @@ class KeyboardButton(Object):
         request_location: bool = None,
         request_chat: Union["types.RequestPeerTypeChat","types.RequestPeerTypeChannel"] = None,
         request_user: "types.RequestPeerTypeUser" = None,
-        web_app: "types.WebAppInfo" = None
+        web_app: "types.WebAppInfo" = None,
+        request_poll: "types.KeyboardButtonPollType" = None,
+        request_managed_bot: "types.RequestPeerTypeManagedBot" = None,
+        style: "enums.ButtonStyle" = enums.ButtonStyle.DEFAULT,
+        icon_custom_emoji_id: Optional[str] = None
     ):
         super().__init__()
 
@@ -72,174 +90,181 @@ class KeyboardButton(Object):
         self.request_chat = request_chat
         self.request_user = request_user
         self.web_app = web_app
+        self.request_poll = request_poll
+        self.request_managed_bot = request_managed_bot
+        self.style = style
+        self.icon_custom_emoji_id = icon_custom_emoji_id
 
     @staticmethod
-    def read(b: "raw.types.KeyboardButton"):
+    def read(b: "raw.types.KeyboardButton") -> Union["KeyboardButton", str]:
         button_type = b.type
-
-        if isinstance(button_type, raw.types.ButtonTypeDefault):
-            return b.text
+        style, icon_custom_emoji_id = read_button_style(b.style)
+        kwargs = {}
 
         if isinstance(button_type, raw.types.ButtonTypeRequestPhone):
-            return KeyboardButton(
-                text=b.text,
-                request_contact=True
-            )
+            kwargs = dict(request_contact=True)
+        elif isinstance(button_type, raw.types.ButtonTypeRequestGeoLocation):
+            kwargs = dict(request_location=True)
+        elif isinstance(button_type, raw.types.ButtonTypeRequestPoll):
+            kwargs = dict(request_poll=types.KeyboardButtonPollType.read(button_type))
+        elif isinstance(button_type, raw.types.ButtonTypeSimpleWebView):
+            kwargs = dict(web_app=types.WebAppInfo(url=button_type.url))
+        elif isinstance(button_type, (raw.types.ButtonTypeRequestPeer, raw.types.InputButtonTypeRequestPeer)):
+            kwargs = KeyboardButton._read_request(button_type)
 
-        if isinstance(button_type, raw.types.ButtonTypeRequestGeoLocation):
-            return KeyboardButton(
-                text=b.text,
-                request_location=True
-            )
+        # Default buttons, and types of newer layers: only the text is known
+        if not kwargs and style == enums.ButtonStyle.DEFAULT and icon_custom_emoji_id is None:
+            return b.text
 
-        if isinstance(button_type, raw.types.ButtonTypeSimpleWebView):
-            return KeyboardButton(
-                text=b.text,
-                web_app=types.WebAppInfo(
-                    url=button_type.url
+        return KeyboardButton(text=b.text, style=style, icon_custom_emoji_id=icon_custom_emoji_id, **kwargs)
+
+    @staticmethod
+    def _read_request(
+        button_type: Union["raw.types.ButtonTypeRequestPeer", "raw.types.InputButtonTypeRequestPeer"]
+    ) -> dict:
+        peer_type = button_type.peer_type
+
+        if isinstance(peer_type, raw.types.RequestPeerTypeCreateBot):
+            return dict(
+                request_managed_bot=types.RequestPeerTypeManagedBot(
+                    button_id=button_type.button_id,
+                    suggested_name=peer_type.suggested_name,
+                    suggested_username=peer_type.suggested_username,
+                    is_managed=bool(peer_type.bot_managed)
                 )
             )
 
-        if isinstance(button_type, raw.types.ButtonTypeRequestPeer):
-            peer_type = button_type.peer_type
+        kwargs = dict(button_id=button_type.button_id, max=button_type.max_quantity)
+
+        # Only known for buttons that were not sent yet
+        if isinstance(button_type, raw.types.InputButtonTypeRequestPeer):
+            kwargs.update(
+                is_name_requested=bool(button_type.name_requested),
+                is_username_requested=bool(button_type.username_requested),
+                is_photo_requested=bool(button_type.photo_requested)
+            )
+
+        if isinstance(peer_type, raw.types.RequestPeerTypeUser):
+            return dict(
+                request_user=types.RequestPeerTypeUser(
+                    is_bot=peer_type.bot,
+                    is_premium=peer_type.premium,
+                    **kwargs
+                )
+            )
+
+        if isinstance(peer_type, (raw.types.RequestPeerTypeChat, raw.types.RequestPeerTypeBroadcast)):
+            kwargs.update(
+                is_creator=peer_type.creator,
+                is_username=peer_type.has_username,
+                user_privileges=KeyboardButton._read_privileges(peer_type.user_admin_rights),
+                bot_privileges=KeyboardButton._read_privileges(peer_type.bot_admin_rights)
+            )
 
             if isinstance(peer_type, raw.types.RequestPeerTypeBroadcast):
-                user_privileges = getattr(peer_type, "user_admin_rights", None)
-                bot_privileges = getattr(peer_type, "bot_admin_rights", None)
-                return KeyboardButton(
-                    text=b.text,
-                    request_chat=types.RequestPeerTypeChannel(
-                        is_creator=peer_type.creator,
-                        is_username=peer_type.has_username,
-                        max=button_type.max_quantity,
-                        user_privileges=user_privileges,
-                        bot_privileges=bot_privileges
-                    )
-                )
-            if isinstance(peer_type, raw.types.RequestPeerTypeChat):
-                user_privileges = getattr(peer_type, "user_admin_rights", None)
-                bot_privileges = getattr(peer_type, "bot_admin_rights", None)
-                return KeyboardButton(
-                    text=b.text,
-                    request_chat=types.RequestPeerTypeChat(
-                        is_creator=peer_type.creator,
-                        is_bot_participant=peer_type.bot_participant,
-                        is_username=peer_type.has_username,
-                        is_forum=peer_type.forum,
-                        max=button_type.max_quantity,
-                        user_privileges=user_privileges,
-                        bot_privileges=bot_privileges
-                    )
-                )
+                return dict(request_chat=types.RequestPeerTypeChannel(**kwargs))
 
-            if isinstance(peer_type, raw.types.RequestPeerTypeUser):
-                return KeyboardButton(
-                    text=b.text,
-                    request_user=types.RequestPeerTypeUser(
-                        is_bot=peer_type.bot,
-                        is_premium=peer_type.premium,
-                        max=button_type.max_quantity
-                    )
+            return dict(
+                request_chat=types.RequestPeerTypeChat(
+                    is_bot_participant=peer_type.bot_participant,
+                    is_forum=peer_type.forum,
+                    **kwargs
+                )
             )
 
-    def write(self):
+        return {}
+
+    @staticmethod
+    def _read_privileges(
+        admin_rights: Optional["raw.types.ChatAdminRights"]
+    ) -> Optional["types.ChatPrivileges"]:
+        return types.ChatPrivileges._parse(admin_rights) if admin_rights is not None else None
+
+    @staticmethod
+    def _write_privileges(
+        privileges: Optional["types.ChatPrivileges"]
+    ) -> Optional["raw.types.ChatAdminRights"]:
+        if privileges is None:
+            return None
+
+        return raw.types.ChatAdminRights(
+            change_info=privileges.can_change_info,
+            post_messages=privileges.can_post_messages,
+            edit_messages=privileges.can_edit_messages,
+            delete_messages=privileges.can_delete_messages,
+            ban_users=privileges.can_restrict_members,
+            invite_users=privileges.can_invite_users,
+            pin_messages=privileges.can_pin_messages,
+            add_admins=privileges.can_promote_members,
+            anonymous=privileges.is_anonymous,
+            manage_call=privileges.can_manage_video_chats,
+            other=privileges.can_manage_chat,
+            manage_topics=privileges.can_manage_topics,
+            post_stories=privileges.can_post_stories,
+            edit_stories=privileges.can_edit_stories,
+            delete_stories=privileges.can_delete_stories,
+            manage_direct_messages=privileges.can_manage_direct_messages
+        )
+
+    def _write_type(self) -> "raw.base.ButtonType":
         if self.request_contact:
-            return raw.types.KeyboardButton(text=self.text, type=raw.types.ButtonTypeRequestPhone())
-        elif self.request_location:
-            return raw.types.KeyboardButton(text=self.text, type=raw.types.ButtonTypeRequestGeoLocation())
-        elif self.request_chat:
-            user_privileges = self.request_chat.user_privileges
-            bot_privileges = self.request_chat.bot_privileges
+            return raw.types.ButtonTypeRequestPhone()
 
-            user_admin_rights = raw.types.ChatAdminRights(
-                    change_info=user_privileges.can_change_info,
-                    post_messages=user_privileges.can_post_messages,
-                    post_stories=user_privileges.can_post_stories,
-                    edit_messages=user_privileges.can_edit_messages,
-                    edit_stories=user_privileges.can_post_stories,
-                    delete_messages=user_privileges.can_delete_messages,
-                    delete_stories=user_privileges.can_delete_stories,
-                    ban_users=user_privileges.can_restrict_members,
-                    invite_users=user_privileges.can_invite_users,
-                    pin_messages=user_privileges.can_pin_messages,
-                    add_admins=user_privileges.can_promote_members,
-                    anonymous=user_privileges.is_anonymous,
-                    manage_call=user_privileges.can_manage_video_chats,
-                    other=user_privileges.can_manage_chat
-            ) if user_privileges else None
+        if self.request_location:
+            return raw.types.ButtonTypeRequestGeoLocation()
 
-            bot_admin_rights = raw.types.ChatAdminRights(
-                    change_info=bot_privileges.can_change_info,
-                    post_messages=bot_privileges.can_post_messages,
-                    post_stories=bot_privileges.can_post_stories,
-                    edit_messages=bot_privileges.can_edit_messages,
-                    edit_stories=bot_privileges.can_post_stories,
-                    delete_messages=bot_privileges.can_delete_messages,
-                    delete_stories=bot_privileges.can_delete_stories,
-                    ban_users=bot_privileges.can_restrict_members,
-                    invite_users=bot_privileges.can_invite_users,
-                    pin_messages=bot_privileges.can_pin_messages,
-                    add_admins=bot_privileges.can_promote_members,
-                    anonymous=bot_privileges.is_anonymous,
-                    manage_call=bot_privileges.can_manage_video_chats,
-                    other=bot_privileges.can_manage_chat
-            ) if bot_privileges else None
-
-            if isinstance(self.request_chat, types.RequestPeerTypeChannel):
-                return raw.types.KeyboardButton(
-                    text=self.text,
-                    type=raw.types.InputButtonTypeRequestPeer(
-                        button_id=self.request_chat.button_id,
-                        peer_type=raw.types.RequestPeerTypeBroadcast(
-                            creator=self.request_chat.is_creator,
-                            has_username=self.request_chat.is_username,
-                            user_admin_rights=user_admin_rights,
-                            bot_admin_rights=bot_admin_rights
-                        ),
-                        max_quantity=self.request_chat.max,
-                        name_requested=self.request_chat.is_name_requested,
-                        username_requested=self.request_chat.is_username_requested,
-                        photo_requested=self.request_chat.is_photo_requested
-                    )
-                )
-            return raw.types.KeyboardButton(
-                text=self.text,
-                type=raw.types.InputButtonTypeRequestPeer(
-                    button_id=self.request_chat.button_id,
-                    peer_type=raw.types.RequestPeerTypeChat(
-                        creator=self.request_chat.is_creator,
-                        bot_participant=self.request_chat.is_bot_participant,
-                        has_username=self.request_chat.is_username,
-                        forum=self.request_chat.is_forum,
-                        user_admin_rights=user_admin_rights,
-                        bot_admin_rights=bot_admin_rights
-                    ),
-                    max_quantity=self.request_chat.max,
-                    name_requested=self.request_chat.is_name_requested,
-                    username_requested=self.request_chat.is_username_requested,
-                    photo_requested=self.request_chat.is_photo_requested
-                )
+        if self.request_chat:
+            request = self.request_chat
+            peer_type = dict(
+                creator=request.is_creator,
+                has_username=request.is_username,
+                user_admin_rights=self._write_privileges(request.user_privileges),
+                bot_admin_rights=self._write_privileges(request.bot_privileges)
             )
-        elif self.request_user:
-            return raw.types.KeyboardButton(
-                text=self.text,
-                type=raw.types.InputButtonTypeRequestPeer(
-                    button_id=self.request_user.button_id,
-                    peer_type=raw.types.RequestPeerTypeUser(
-                        bot=self.request_user.is_bot,
-                        premium=self.request_user.is_premium
-                    ),
-                    max_quantity=self.request_user.max,
-                    name_requested=self.request_user.is_name_requested,
-                    username_requested=self.request_user.is_username_requested,
-                    photo_requested=self.request_user.is_photo_requested
+
+            if isinstance(request, types.RequestPeerTypeChannel):
+                peer_type = raw.types.RequestPeerTypeBroadcast(**peer_type)
+            else:
+                peer_type = raw.types.RequestPeerTypeChat(
+                    bot_participant=request.is_bot_participant,
+                    forum=request.is_forum,
+                    **peer_type
                 )
+        elif self.request_user:
+            request = self.request_user
+            peer_type = raw.types.RequestPeerTypeUser(
+                bot=request.is_bot,
+                premium=request.is_premium
             )
         elif self.web_app:
-            return raw.types.KeyboardButton(
-                text=self.text,
-                type=raw.types.ButtonTypeSimpleWebView(url=self.web_app.url)
+            return raw.types.ButtonTypeSimpleWebView(url=self.web_app.url)
+        elif self.request_poll:
+            return self.request_poll.write()
+        elif self.request_managed_bot:
+            return raw.types.InputButtonTypeRequestPeer(
+                button_id=self.request_managed_bot.button_id,
+                peer_type=raw.types.RequestPeerTypeCreateBot(
+                    bot_managed=self.request_managed_bot.is_managed or None,
+                    suggested_name=self.request_managed_bot.suggested_name,
+                    suggested_username=self.request_managed_bot.suggested_username
+                ),
+                max_quantity=1
             )
         else:
-            return raw.types.KeyboardButton(text=self.text, type=raw.types.ButtonTypeDefault())
-          
+            return raw.types.ButtonTypeDefault()
+
+        return raw.types.InputButtonTypeRequestPeer(
+            button_id=request.button_id,
+            peer_type=peer_type,
+            max_quantity=request.max,
+            name_requested=request.is_name_requested,
+            username_requested=request.is_username_requested,
+            photo_requested=request.is_photo_requested
+        )
+
+    def write(self) -> "raw.types.KeyboardButton":
+        return raw.types.KeyboardButton(
+            text=self.text,
+            type=self._write_type(),
+            style=write_button_style(self.style, self.icon_custom_emoji_id)
+        )

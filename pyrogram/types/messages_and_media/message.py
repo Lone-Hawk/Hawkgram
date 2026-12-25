@@ -5267,7 +5267,7 @@ class Message(Object, Update):
                     button
                     for row in keyboard
                     for button in row
-                    if label == button.text
+                    if label == (button if isinstance(button, str) else button.text)
                 ][0]
             except IndexError:
                 raise ValueError(f"The button with label '{x}' doesn't exists")
@@ -5336,6 +5336,12 @@ class Message(Object, Update):
             else:
                 raise ValueError("This button is not supported yet")
         else:
+            if isinstance(button, types.KeyboardButton):
+                if not isinstance(button.write().type, raw.types.ButtonTypeDefault):
+                    raise ValueError("This button is not supported yet")
+
+                button = button.text
+
             await self.reply(text=button, quote=quote)
 
     async def react(self, emoji: str = "", big: bool = False, add_to_recent: bool = True) -> "types.MessageReactions":

@@ -443,6 +443,8 @@ def pyrogram_api():
             get_managed_bot_token
             get_managed_bot_access_settings
             set_managed_bot_access_settings
+            save_prepared_keyboard_button
+            get_prepared_keyboard_button
             answer_chat_join_query
             answer_guest_chat_query
         """,
@@ -783,12 +785,14 @@ def pyrogram_api():
         Bot keyboards
             ReplyKeyboardMarkup
             KeyboardButton
+            KeyboardButtonPollType
             ReplyKeyboardRemove
             InlineKeyboardMarkup
             InlineKeyboardButton
             InlineKeyboardButtonBuy
             RequestPeerTypeChannel
             RequestPeerTypeChat
+            RequestPeerTypeManagedBot
             RequestPeerTypeUser
             RequestedChats
             RequestedChat
