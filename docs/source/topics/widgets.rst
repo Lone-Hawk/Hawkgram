@@ -36,6 +36,15 @@ results with :obj:`~pyrogram.types.InputWidgetMessageContent`.
     Telegram hasn't published how the HTML of a widget sends queries or reads its data, so this guide only covers the
     bot's side.
 
+To turn a message the bot already sent into a widget, pass :obj:`~pyrogram.types.InputMediaWidget` to
+:meth:`~pyrogram.Client.edit_message_media`, or to :meth:`~pyrogram.Client.edit_inline_media` for inline messages:
+
+.. code-block:: python
+
+    from pyrogram.types import InputMediaWidget
+
+    await app.edit_message_media(chat_id, message_id, InputMediaWidget(html, height=80))
+
 Shared widgets
 ^^^^^^^^^^^^^^
 
@@ -106,3 +115,21 @@ Received widgets are in :attr:`Message.widget <pyrogram.types.Message.widget>`, 
 
 :meth:`~pyrogram.Client.get_bot_profile_widget_query_answer` and
 :meth:`~pyrogram.Client.get_bot_profile_widget_public_data` do the same for a bot's profile widget.
+
+Both query methods can also send the bot data you signed with your TON wallet (``wallet`` and ``sign_data``), or tell
+it about a transaction you sent (``wallet`` and ``msg_hash``). Hawkgram only passes these on: it doesn't sign data or
+send transactions.
+
+:meth:`~pyrogram.Client.on_widget_data_updated` tells you when the data of a widget changes, in a message or in a
+bot's profile, as a :obj:`~pyrogram.types.WidgetDataUpdated` object:
+
+.. code-block:: python
+
+    @app.on_widget_data_updated()
+    async def on_change(client, update):
+        if update.message_id:
+            print(update.chat.id, update.message_id, update.public_data, update.chat_data)
+        elif update.is_removed:
+            print(update.bot_id, "has no profile widget any more")
+        else:
+            print(update.bot_id, update.chat_data)

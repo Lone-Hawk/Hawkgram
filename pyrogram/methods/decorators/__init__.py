@@ -45,6 +45,7 @@ from .on_deleted_ephemeral_messages import OnDeletedEphemeralMessages
 from .on_edited_ephemeral_message import OnEditedEphemeralMessage
 from .on_ephemeral_message import OnEphemeralMessage
 from .on_guest_chat_query import OnGuestChatQuery
+from .on_widget_data_updated import OnWidgetDataUpdated
 from .on_widget_query import OnWidgetQuery
 from .on_managed_bot_updated import OnManagedBotUpdated
 
@@ -77,6 +78,7 @@ class Decorators(
     OnEditedEphemeralMessage,
     OnEphemeralMessage,
     OnGuestChatQuery,
+    OnWidgetDataUpdated,
     OnWidgetQuery,
     OnManagedBotUpdated,
 ):

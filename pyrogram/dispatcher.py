@@ -55,6 +55,7 @@ from pyrogram.handlers import (
   EditedEphemeralMessageHandler,
   DeletedEphemeralMessagesHandler,
   GuestChatQueryHandler,
+  WidgetDataUpdatedHandler,
   WidgetQueryHandler,
   ManagedBotUpdatedHandler
 )
@@ -78,6 +79,7 @@ from pyrogram.raw.types import (
     UpdateBotGuestChatQuery,
     UpdateBotWidgetQuery, UpdateInlineBotWidgetQuery, UpdateBotWidgetCopyQuery,
     UpdateBotProfileWidgetQuery,
+    UpdateMessageWidgetData, UpdateBotProfileWidgetData, UpdateBotProfileWidget,
     UpdateManagedBot
 )
 
@@ -118,6 +120,7 @@ class Dispatcher:
     WIDGET_QUERY_UPDATES = (
         UpdateBotWidgetQuery, UpdateInlineBotWidgetQuery, UpdateBotWidgetCopyQuery, UpdateBotProfileWidgetQuery
     )
+    WIDGET_DATA_UPDATES = (UpdateMessageWidgetData, UpdateBotProfileWidgetData, UpdateBotProfileWidget)
     MANAGED_BOT_UPDATES = (UpdateManagedBot,)
 
     def __init__(self, client: "pyrogram.Client"):
@@ -318,6 +321,12 @@ class Dispatcher:
                 WidgetQueryHandler
             )
 
+        async def widget_data_updated_parser(update, users, chats):
+            return (
+                pyrogram.types.WidgetDataUpdated._parse(self.client, update, users, chats),
+                WidgetDataUpdatedHandler
+            )
+
         async def managed_bot_updated_parser(update, users, chats):
             return (
                 pyrogram.types.ManagedBotUpdated._parse(self.client, update, users),
@@ -350,6 +359,7 @@ class Dispatcher:
             Dispatcher.DELETE_EPHEMERAL_MESSAGES_UPDATES: deleted_ephemeral_messages_parser,
             Dispatcher.GUEST_CHAT_QUERY_UPDATES: guest_chat_query_parser,
             Dispatcher.WIDGET_QUERY_UPDATES: widget_query_parser,
+            Dispatcher.WIDGET_DATA_UPDATES: widget_data_updated_parser,
             Dispatcher.MANAGED_BOT_UPDATES: managed_bot_updated_parser
         }
 

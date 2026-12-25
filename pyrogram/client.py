@@ -834,6 +834,11 @@ class Client(Methods):
 
     @staticmethod
     def _get_update_channel_id(update) -> Optional[int]:
+        if isinstance(update, raw.types.UpdateMessageWidgetData):
+            # The only update with a pts whose channel is in a peer. Without it, the pts of the channel was saved as
+            # that of the private chats, whose missed updates were then skipped
+            return getattr(update.peer, "channel_id", None)
+
         return getattr(
             getattr(
                 getattr(

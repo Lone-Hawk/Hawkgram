@@ -61,6 +61,7 @@ Index
     - :meth:`~Client.on_guest_chat_query`
     - :meth:`~Client.on_managed_bot_updated`
     - :meth:`~Client.on_widget_query`
+    - :meth:`~Client.on_widget_data_updated`
     - :meth:`~Client.on_disconnect`
     - :meth:`~Client.on_raw_update`
     - :meth:`~Client.on_error`
@@ -97,6 +98,7 @@ Details
 .. autodecorator:: pyrogram.Client.on_guest_chat_query()
 .. autodecorator:: pyrogram.Client.on_managed_bot_updated()
 .. autodecorator:: pyrogram.Client.on_widget_query()
+.. autodecorator:: pyrogram.Client.on_widget_data_updated()
 .. autodecorator:: pyrogram.Client.on_disconnect()
 .. autodecorator:: pyrogram.Client.on_raw_update()
 .. autodecorator:: pyrogram.Client.on_error()

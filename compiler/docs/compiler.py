@@ -778,6 +778,7 @@ def pyrogram_api():
             ManagedBotCreated
             ManagedBotUpdated
             BotProfileWidget
+            WidgetDataUpdated
             WidgetQuery
             WidgetQueryWallet
         """,
@@ -837,6 +838,7 @@ def pyrogram_api():
             InputMediaAudio
             InputMediaAnimation
             InputMediaDocument
+            InputMediaWidget
             InputPhoneContact
         """,
         inline_mode="""

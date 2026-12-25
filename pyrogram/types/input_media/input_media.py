@@ -34,6 +34,7 @@ class InputMedia(Object):
     - :obj:`~pyrogram.types.InputMediaAudio`
     - :obj:`~pyrogram.types.InputMediaPhoto`
     - :obj:`~pyrogram.types.InputMediaVideo`
+    - :obj:`~pyrogram.types.InputMediaWidget`
     """
 
     def __init__(

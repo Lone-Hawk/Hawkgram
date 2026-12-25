@@ -59,7 +59,8 @@ class EditMessageMedia:
                 Message identifier in the chat specified in chat_id.
 
             media (:obj:`~pyrogram.types.InputMedia`):
-                One of the InputMedia objects describing an animation, audio, document, photo or video.
+                One of the InputMedia objects describing an animation, audio, document, photo or video, or,
+                for bots, an HTML widget.
 
             reply_markup (:obj:`~pyrogram.types.InlineKeyboardMarkup`, *optional*):
                 An InlineKeyboardMarkup object.
@@ -279,6 +280,8 @@ class EditMessageMedia:
                 )
             else:
                 media = utils.get_input_media_from_file_id(media.media, FileType.DOCUMENT)
+        elif isinstance(media, types.InputMediaWidget):
+            media = media.write()
 
         rpc = raw.functions.messages.EditMessage(
             peer=await self.resolve_peer(chat_id),

@@ -46,6 +46,7 @@ from .deleted_ephemeral_messages_handler import DeletedEphemeralMessagesHandler
 from .edited_ephemeral_message_handler import EditedEphemeralMessageHandler
 from .ephemeral_message_handler import EphemeralMessageHandler
 from .guest_chat_query_handler import GuestChatQueryHandler
+from .widget_data_updated_handler import WidgetDataUpdatedHandler
 from .widget_query_handler import WidgetQueryHandler
 from .managed_bot_updated_handler import ManagedBotUpdatedHandler
 
@@ -79,6 +80,7 @@ __all__ = [
     "EditedEphemeralMessageHandler",
     "EphemeralMessageHandler",
     "GuestChatQueryHandler",
+    "WidgetDataUpdatedHandler",
     "WidgetQueryHandler",
     "ManagedBotUpdatedHandler"
 ]

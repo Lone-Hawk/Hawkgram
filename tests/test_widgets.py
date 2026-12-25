@@ -56,6 +56,11 @@ def widget_message(media=None, message="Forecast", **kwargs):
                           media=media or raw_widget(), **kwargs))
 
 
+def same(a, b):
+    # == on raw objects ignores their types
+    return a.write() == b.write()
+
+
 @pytest.fixture
 def client():
     return FakeClient()
@@ -434,3 +439,192 @@ async def test_input_widget_message_content(client):
 
     with pytest.raises(ValueError):
         types.InputWidgetMessageContent()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Widget data updates
+# ---------------------------------------------------------------------------------------------------------------
+
+async def parse_data_update(client, update, chats=None):
+    dispatcher = Dispatcher(client)
+    parsed, handler = await dispatcher.update_parsers[type(update)](update, {}, chats or {})
+    assert handler is pyrogram.handlers.WidgetDataUpdatedHandler
+    assert isinstance(parsed, types.WidgetDataUpdated)
+    return parsed
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_parses_message_widget_data(client):
+    update = wire(T.UpdateMessageWidgetData(
+        peer=T.PeerChannel(channel_id=CHANNEL_RAW_ID), msg_id=10, public_data="pub", public_data_hash=5,
+        chat_data="here", pts=2, pts_count=1
+    ))
+
+    changed = await parse_data_update(client, update, {CHANNEL_RAW_ID: raw_channel()})
+    assert changed.chat.id == CHANNEL_ID and changed.message_id == 10
+    assert (changed.public_data, changed.public_data_hash, changed.chat_data) == ("pub", 5, "here")
+    assert changed.bot_id is None and changed.profile_widget is None and changed.is_removed is None
+
+    # The chat isn't always included in the update, and only the data that changed is
+    partial = await parse_data_update(client, wire(T.UpdateMessageWidgetData(
+        peer=T.PeerUser(user_id=USER_ID), msg_id=11, chat_data="mine", pts=2, pts_count=1
+    )))
+    assert partial.chat.id == USER_ID and partial.chat.type == enums.ChatType.PRIVATE
+    assert partial.public_data is None and partial.public_data_hash is None and partial.chat_data == "mine"
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_parses_profile_widget_updates(client):
+    data = await parse_data_update(client, wire(T.UpdateBotProfileWidgetData(bot_id=BOT_ID, chat_data="score")))
+    assert data.bot_id == BOT_ID and data.chat_data == "score" and data.is_removed is None
+    assert data.chat is None and data.message_id is None
+
+    widget = await parse_data_update(client, wire(T.UpdateBotProfileWidget(
+        bot_id=BOT_ID, widget=T.BotProfileWidget(payload=payload(), public_data="pub", public_data_hash=5,
+                                                 chat_data="mine")
+    )))
+    assert widget.bot_id == BOT_ID and widget.profile_widget.html == HTML and widget.is_removed is False
+    assert (widget.public_data, widget.public_data_hash, widget.chat_data) == ("pub", 5, "mine")
+
+    removed = await parse_data_update(client, wire(T.UpdateBotProfileWidget(bot_id=BOT_ID)))
+    assert removed.is_removed is True and removed.profile_widget is None
+
+    # Unreadable isn't removed
+    unreadable = await parse_data_update(client, wire(T.UpdateBotProfileWidget(
+        bot_id=BOT_ID, widget=T.BotProfileWidget(payload=b"garbage", chat_data="mine")
+    )))
+    assert unreadable.is_removed is False and unreadable.profile_widget is None and unreadable.chat_data == "mine"
+
+
+def test_on_widget_data_updated_decorator(client):
+    @pyrogram.Client.on_widget_data_updated(group=3)
+    async def on_change(_, __):
+        pass
+
+    (handler, group), = on_change.handlers
+    assert isinstance(handler, pyrogram.handlers.WidgetDataUpdatedHandler) and handler.callback is on_change
+    assert group == 3
+
+
+@pytest.mark.asyncio
+async def test_widget_data_in_a_channel_counts_for_that_channel(client, monkeypatch):
+    saved = {}
+
+    async def save(id, pts=None, qts=None, date=None):
+        saved[id] = pts
+
+    monkeypatch.setattr(client, "_save_update_state", save)
+
+    # The pts of a channel, saved as that of the private chats, would make the client skip missed private messages
+    await client._save_update_states(updates(
+        T.UpdateMessageWidgetData(peer=T.PeerChannel(channel_id=CHANNEL_RAW_ID), msg_id=1, chat_data="a", pts=9000,
+                                  pts_count=1),
+        T.UpdateMessageWidgetData(peer=T.PeerUser(user_id=USER_ID), msg_id=1, chat_data="a", pts=20, pts_count=1)
+    ))
+
+    assert saved == {CHANNEL_ID: 9000, 0: 20}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Wallet queries from a user account
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method, args", [
+    ("get_widget_query_answer", (CHANNEL_ID, 10)), ("get_bot_profile_widget_query_answer", (BOT_ID,))
+])
+async def test_wallet_queries(client, method, args):
+    query = getattr(client, method)
+    client.responses = [T.messages.BotWidgetQueryAnswer(result="signed"), T.messages.BotWidgetQueryAnswer()]
+    wallet = types.WidgetQueryWallet(address="EQwallet", balance=7, public_key=b"key", state_init=b"init")
+
+    assert await query(*args, "x", wallet=wallet, sign_data='{"s":1}') == "signed"
+    assert await query(*args, "x", wallet=types.WidgetQueryWallet(address="EQ", balance=0), msg_hash="abc") is None
+
+    signed, sent = (wire(i).query_type for i in client.requests)
+    assert same(signed, T.WidgetQueryTypeSignData(wallet=user_wallet(), sign_data=T.DataJSON(data='{"s":1}')))
+    assert isinstance(sent, T.WidgetQueryTypeSentTransaction) and sent.msg_hash == "abc"
+    assert sent.wallet.address == "EQ" and not sent.wallet.public_key
+
+    client.requests.clear()
+    for kwargs in (
+        dict(wallet=wallet),
+        dict(sign_data="{}"),
+        dict(msg_hash="abc"),
+        dict(wallet=wallet, sign_data="{}", msg_hash="abc"),
+        dict(wallet=wallet, sign_data="{}", with_wallet=True),
+        dict(wallet=types.WidgetQueryWallet(address="EQ", balance=0, public_key=b"key"), msg_hash="abc")
+    ):
+        with pytest.raises(ValueError):
+            await query(*args, "x", **kwargs)
+
+    assert client.requests == []
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Editing messages into widgets
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_edit_message_media_to_widget(client):
+    client.responses = [updates(T.UpdateEditChannelMessage(message=widget_message(), pts=1, pts_count=1),
+                                chats=[raw_channel()]), updates()]
+
+    message = await client.edit_message_media(CHANNEL_ID, 10, types.InputMediaWidget(
+        HTML, width=300, height=80, public_data="pub", chat_data="here", caption="**Hi**", allow_queries=True,
+        is_shared=True
+    ))
+    await client.edit_message_media(CHANNEL_ID, 10, types.InputMediaWidget(widget_id=77, chat_data="here"))
+
+    new, shared = client.requests
+    assert isinstance(new, raw.functions.messages.EditMessage)
+    assert same(new.media, T.InputMediaWidget(width=300, height=80, html=HTML, public_data="pub", chat_data="here",
+                                              allow_queries=True, shared_widget=True))
+    assert new.message == "Hi" and same(new.entities[0], T.MessageEntityBold(offset=0, length=2))
+    assert same(shared.media, T.InputMediaWidgetId(widget_id=77, chat_data="here"))
+    assert message.widget.html == HTML
+
+    for kwargs in ({}, dict(html=HTML, widget_id=77)):
+        with pytest.raises(ValueError):
+            types.InputMediaWidget(**kwargs)
+
+
+@pytest.mark.asyncio
+async def test_edit_inline_media_to_widget(client, monkeypatch):
+    async def get_session(*_):
+        return client
+
+    monkeypatch.setattr("pyrogram.methods.messages.edit_inline_media.get_session", get_session)
+    inline_message_id = utils.pack_inline_message_id(T.InputBotInlineMessageID(dc_id=4, id=5, access_hash=6))
+    bold = types.MessageEntity(type=enums.MessageEntityType.BOLD, offset=0, length=2)
+
+    assert await client.edit_inline_media(
+        inline_message_id, types.InputMediaWidget(HTML, caption="Hi", caption_entities=[bold])
+    ) is True
+
+    request, = client.requests
+    assert isinstance(request, raw.functions.messages.EditInlineBotMessage)
+    assert same(request.media, T.InputMediaWidget(width=0, height=0, html=HTML))
+    assert request.message == "Hi" and same(request.entities[0], T.MessageEntityBold(offset=0, length=2))
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Replies to widgets in other chats
+# ---------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("data, readable", [(None, True), (b"garbage", False)])
+async def test_external_reply_to_widget(client, data, readable):
+    reply = wire(T.MessageReplyHeader(
+        reply_to_msg_id=10, reply_to_peer_id=T.PeerChannel(channel_id=CHANNEL_RAW_ID),
+        reply_from=T.MessageFwdHeader(date=1, from_name="Someone"), reply_media=raw_widget(payload=data or payload())
+    ))
+
+    info = await types.ExternalReplyInfo._parse(client, reply, {}, {CHANNEL_RAW_ID: raw_channel()})
+
+    assert info.message_id == 10
+    if readable:
+        assert info.media == enums.MessageMediaType.WIDGET
+        assert getattr(info, info.media.value).html == HTML
+    else:
+        assert info.media is None and info.widget is None

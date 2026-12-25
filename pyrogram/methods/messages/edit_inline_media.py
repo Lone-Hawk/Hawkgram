@@ -54,7 +54,8 @@ class EditInlineMedia:
                 Identifier of the inline message.
 
             media (:obj:`~pyrogram.types.InputMedia`):
-                One of the InputMedia objects describing an animation, audio, document, photo or video.
+                One of the InputMedia objects describing an animation, audio, document, photo or video, or,
+                for bots, an HTML widget.
 
             reply_markup (:obj:`~pyrogram.types.InlineKeyboardMarkup`, *optional*):
                 An InlineKeyboardMarkup object.
@@ -80,6 +81,7 @@ class EditInlineMedia:
         """
         caption = media.caption
         parse_mode = media.parse_mode
+        caption_entities = media.caption_entities
 
         is_bytes_io = isinstance(media.media, io.BytesIO)
         is_uploaded_file = is_bytes_io or os.path.isfile(media.media)
@@ -194,6 +196,8 @@ class EditInlineMedia:
                 )
             else:
                 media = utils.get_input_media_from_file_id(media.media, FileType.DOCUMENT)
+        elif isinstance(media, types.InputMediaWidget):
+            media = media.write()
 
         unpacked = utils.unpack_inline_message_id(inline_message_id)
         dc_id = unpacked.dc_id
@@ -233,7 +237,7 @@ class EditInlineMedia:
                         id=unpacked,
                         media=actual_media,
                         reply_markup=await reply_markup.write(self) if reply_markup else None,
-                        **await self.parser.parse(caption, parse_mode)
+                        **await utils.parse_text_entities(self, caption, parse_mode, caption_entities)
                     ),
                     sleep_threshold=self.sleep_threshold
                 )

@@ -3,6 +3,20 @@
 What changed in each Hawkgram release, newest first. Hawkgram is a fork of Pyrofork 2.3.69; the
 [README](README.md) has an overview of what it does differently.
 
+## Hawkgram 1.11.0: everything about HTML widgets
+
+- **You can follow changes of HTML widgets.** `on_widget_data_updated` runs when the data of a widget changes, in a
+  message or in a bot's profile, and when a bot replaces or removes its profile widget. It gets the new data in a
+  `WidgetDataUpdated` object.
+- **Bots can turn a message into a widget.** Pass `InputMediaWidget` to `edit_message_media` or `edit_inline_media`.
+- **User accounts can send wallet queries to widgets.** `get_widget_query_answer` and
+  `get_bot_profile_widget_query_answer` take `wallet` with `sign_data` or `msg_hash`, for data you signed or a
+  transaction you sent. Hawkgram doesn't sign or send anything itself.
+- **Replies to a widget in another chat show the widget**, in `ExternalReplyInfo.widget`.
+- **Widget changes in channels no longer hide missed messages.** The update counter of the channel was saved as the one
+  of the private chats, so private messages missed while offline could be skipped.
+- **`edit_inline_media` uses `caption_entities`.** It ignored them, so the caption lost its formatting.
+
 ## Hawkgram 1.10.0: every kind of keyboard button
 
 - **Every kind of keyboard button has a high-level form.** You no longer need `pyrogram.raw` for:

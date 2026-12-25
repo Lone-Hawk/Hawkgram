@@ -21,7 +21,9 @@
 from typing import Optional, Union
 
 import pyrogram
-from pyrogram import raw
+from pyrogram import raw, types
+
+from .query_type import get_query_type
 
 
 class GetWidgetQueryAnswer:
@@ -30,7 +32,10 @@ class GetWidgetQueryAnswer:
         chat_id: Union[int, str],
         message_id: int,
         data: Union[bytes, str],
-        with_wallet: bool = None
+        with_wallet: bool = None,
+        wallet: "types.WidgetQueryWallet" = None,
+        sign_data: str = None,
+        msg_hash: str = None
     ) -> Optional[str]:
         """Send a query to the bot from a widget in a message, and get the answer.
 
@@ -54,8 +59,22 @@ class GetWidgetQueryAnswer:
             with_wallet (``bool``, *optional*):
                 Pass True to send your TON wallet card to the bot along with the query.
 
+            wallet (:obj:`~pyrogram.types.WidgetQueryWallet`, *optional*):
+                Your TON wallet, needed with *sign_data* and *msg_hash*.
+
+            sign_data (``str``, *optional*):
+                JSON-serialized data that you signed with your wallet, to send it to the bot.
+                Hawkgram doesn't sign anything itself.
+
+            msg_hash (``str``, *optional*):
+                The msg_hash of a transaction that you sent from your wallet, to tell the bot about it.
+                Hawkgram doesn't send the transaction itself.
+
         Returns:
             ``str``: The data returned by the bot, or None if it returned none.
+
+        Raises:
+            ValueError: In case *wallet*, *sign_data*, *msg_hash* and *with_wallet* don't fit together.
 
         Example:
             .. code-block:: python
@@ -66,7 +85,7 @@ class GetWidgetQueryAnswer:
             raw.functions.messages.GetBotWidgetQueryAnswer(
                 peer=await self.resolve_peer(chat_id),
                 msg_id=message_id,
-                query_type=raw.types.WidgetQueryTypeData(with_wallet=with_wallet or None),
+                query_type=get_query_type(with_wallet, wallet, sign_data, msg_hash),
                 data=data.encode() if isinstance(data, str) else data
             )
         )

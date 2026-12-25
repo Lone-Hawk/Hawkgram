@@ -60,6 +60,7 @@ Index
     - :class:`GuestChatQueryHandler`
     - :class:`ManagedBotUpdatedHandler`
     - :class:`WidgetQueryHandler`
+    - :class:`WidgetDataUpdatedHandler`
     - :class:`DisconnectHandler`
     - :class:`RawUpdateHandler`
     - :class:`ErrorHandler`
@@ -95,6 +96,7 @@ Details
 .. autoclass:: GuestChatQueryHandler()
 .. autoclass:: ManagedBotUpdatedHandler()
 .. autoclass:: WidgetQueryHandler()
+.. autoclass:: WidgetDataUpdatedHandler()
 .. autoclass:: DisconnectHandler()
 .. autoclass:: RawUpdateHandler()
 .. autoclass:: ErrorHandler()

@@ -106,6 +106,9 @@ class ExternalReplyInfo(Object):
 
         venue (:obj:`~pyrogram.types.Venue`, *optional*):
             Message is a venue, information about the venue.
+
+        widget (:obj:`~pyrogram.types.Widget`, *optional*):
+            Message is an HTML widget, information about the widget.
     """
 
     def __init__(
@@ -136,6 +139,7 @@ class ExternalReplyInfo(Object):
         location: Optional["types.Location"] = None,
         poll: Optional["types.Poll"] = None,
         venue: Optional["types.Venue"] = None,
+        widget: Optional["types.Widget"] = None,
     ):
         super().__init__(client)
 
@@ -163,6 +167,7 @@ class ExternalReplyInfo(Object):
         self.location = location
         self.poll = poll
         self.venue = venue
+        self.widget = widget
 
     @staticmethod
     async def _parse(
@@ -196,6 +201,7 @@ class ExternalReplyInfo(Object):
         location = None
         poll = None
         venue = None
+        widget = None
 
         media = reply.reply_media
         media_type = None
@@ -289,6 +295,9 @@ class ExternalReplyInfo(Object):
             elif isinstance(media, raw.types.MessageMediaPaidMedia):
                 paid_media = types.PaidMedia._parse(client, media)
                 media_type = enums.MessageMediaType.PAID_MEDIA
+            elif isinstance(media, raw.types.MessageMediaWidget):
+                widget = types.Widget._parse(client, media)
+                media_type = enums.MessageMediaType.WIDGET if widget else None
             else:
                 media = None
 
@@ -324,5 +333,6 @@ class ExternalReplyInfo(Object):
             invoice=invoice,
             location=location,
             poll=poll,
-            venue=venue
+            venue=venue,
+            widget=widget
         )

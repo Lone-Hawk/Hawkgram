@@ -28,6 +28,9 @@ from ..object import Object
 class WidgetQueryWallet(Object):
     """The TON wallet of the user who sent a widget query.
 
+    User accounts also pass it to :meth:`~pyrogram.Client.get_widget_query_answer` and
+    :meth:`~pyrogram.Client.get_bot_profile_widget_query_answer`.
+
     Parameters:
         address (``str``):
             Address of the wallet.
@@ -69,4 +72,16 @@ class WidgetQueryWallet(Object):
             balance=wallet.balance,
             public_key=getattr(wallet, "public_key", None) or None,
             state_init=getattr(wallet, "state_init", None) or None
+        )
+
+    def write(self) -> "raw.types.UserWallet":
+        # Both are behind the same flag, so one can't be sent without the other
+        if (self.public_key is None) != (self.state_init is None):
+            raise ValueError("Pass both public_key and state_init, or neither")
+
+        return raw.types.UserWallet(
+            address=self.address,
+            balance=self.balance,
+            public_key=self.public_key,
+            state_init=self.state_init
         )

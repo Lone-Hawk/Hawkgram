@@ -72,6 +72,7 @@ Layer 237 adds:
 
 - **HTML widgets** (high-level): bots send small HTML apps as messages and get queries from them (`send_widget`,
   `on_widget_query`, `edit_message_widget_data`), and show one instead of their profile (`edit_bot_profile_widget_data`).
+  `on_widget_data_updated` follows changes of their data.
 
 And, through `pyrogram.raw` for now:
 

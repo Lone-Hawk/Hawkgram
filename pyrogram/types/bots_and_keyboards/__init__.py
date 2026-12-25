@@ -61,6 +61,7 @@ from .web_app_info import WebAppInfo
 from .bot_access_settings import BotAccessSettings
 from .guest_chat_query import GuestChatQuery
 from .bot_profile_widget import BotProfileWidget
+from .widget_data_updated import WidgetDataUpdated
 from .widget_query import WidgetQuery
 from .widget_query_wallet import WidgetQueryWallet
 from .managed_bot_created import ManagedBotCreated
@@ -110,6 +111,7 @@ __all__ = [
     "BotAccessSettings",
     "GuestChatQuery",
     "BotProfileWidget",
+    "WidgetDataUpdated",
     "WidgetQuery",
     "WidgetQueryWallet",
     "ManagedBotCreated",
