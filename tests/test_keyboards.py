@@ -38,6 +38,11 @@ def client():
     return FakeClient()
 
 
+def same(a, b):
+    """Raw ``==`` ignores the types, so compare what is sent."""
+    return a.write() == b.write()
+
+
 def constructors(base):
     """Names of all raw constructors of a TL type in the schema."""
     names = re.findall(rf"^(\w+)#.* = {base};$", SCHEMA.read_text(encoding="utf-8"), re.MULTILINE)
@@ -132,13 +137,13 @@ def test_every_raw_type_is_covered():
 @pytest.mark.parametrize("style, raw_style", STYLES)
 def test_reply_buttons(kwargs, expected, style, raw_style):
     sent = types.KeyboardButton("x", **kwargs, **style).write()
-    assert wire(sent) == wire(T.KeyboardButton(text="x", type=expected, style=raw_style))
+    assert same(sent, T.KeyboardButton(text="x", type=expected, style=raw_style))
 
     read = types.KeyboardButton.read(wire(sent))
     if not kwargs and not style:
         assert read == "x" and isinstance(read, str)
     else:
-        assert wire(read.write()) == wire(sent)
+        assert same(read.write(), sent)
 
 
 @pytest.mark.parametrize("kwargs, expected", [x for x in REPLY_BUTTONS if hasattr(x[1], "peer_type")])
@@ -153,7 +158,7 @@ def test_received_request_buttons(kwargs, expected):
     if name == "request_chat":
         assert isinstance(request.user_privileges, types.ChatPrivileges)
         assert request.user_privileges.can_edit_stories and not request.user_privileges.can_post_stories
-    assert wire(types.KeyboardButton.read(received).write()) == wire(T.KeyboardButton(text="x", type=expected))
+    assert same(types.KeyboardButton.read(received).write(), T.KeyboardButton(text="x", type=expected))
 
 
 @pytest.mark.parametrize("kwargs, expected, answer", INLINE_BUTTONS)
@@ -161,24 +166,24 @@ def test_received_request_buttons(kwargs, expected):
 @pytest.mark.asyncio
 async def test_inline_buttons(client, kwargs, expected, answer, style, raw_style):
     sent = await types.InlineKeyboardButton("x", **kwargs, **style).write(client)
-    assert wire(sent) == wire(T.KeyboardInlineButton(text="x", type=expected, style=raw_style))
+    assert same(sent, T.KeyboardInlineButton(text="x", type=expected, style=raw_style))
 
     received = wire(T.KeyboardInlineButton(text="x", type=answer or expected, style=raw_style))
     read = types.InlineKeyboardButton.read(received)
     assert read.style == style.get("style", enums.ButtonStyle.DEFAULT)
     assert read.icon_custom_emoji_id == style.get("icon_custom_emoji_id")
-    assert wire(await read.write(client)) == wire(sent)
+    assert same(await read.write(client), sent)
 
 
 @pytest.mark.parametrize("style, raw_style", STYLES)
 @pytest.mark.asyncio
 async def test_buy_button(client, style, raw_style):
     sent = await types.InlineKeyboardButtonBuy("Pay", **style).write(client)
-    assert wire(sent) == wire(T.KeyboardInlineButton(text="Pay", type=T.InlineButtonTypeBuy(), style=raw_style))
+    assert same(sent, T.KeyboardInlineButton(text="Pay", type=T.InlineButtonTypeBuy(), style=raw_style))
 
     read = types.InlineKeyboardButton.read(wire(sent))
     assert isinstance(read, types.InlineKeyboardButtonBuy)
-    assert wire(await read.write(client)) == wire(sent)
+    assert same(await read.write(client), sent)
 
 
 class NewButtonType:
@@ -190,7 +195,7 @@ async def test_unknown_buttons_keep_their_text(client):
     inline = types.InlineKeyboardMarkup.read(T.ReplyInlineMarkup(rows=[T.KeyboardInlineButtonRow(
         buttons=[T.KeyboardInlineButton(text="new", type=NewButtonType())])]))
     assert inline.inline_keyboard[0][0].text == "new"
-    assert wire(await inline.write(client)).rows[0].buttons[0].type == T.InlineButtonTypeDisabled()
+    assert same(wire(await inline.write(client)).rows[0].buttons[0].type, T.InlineButtonTypeDisabled())
 
     reply = types.ReplyKeyboardMarkup.read(T.ReplyKeyboardMarkup(rows=[T.KeyboardButtonRow(buttons=[
         T.KeyboardButton(text="new", type=NewButtonType()),
@@ -198,7 +203,7 @@ async def test_unknown_buttons_keep_their_text(client):
                                                                    max_quantity=1))
     ])]))
     assert reply.keyboard == [["new", "peer"]]
-    assert wire(await reply.write(client)).rows[0].buttons[0].type == T.ButtonTypeDefault()
+    assert same(wire(await reply.write(client)).rows[0].buttons[0].type, T.ButtonTypeDefault())
 
 
 @pytest.mark.asyncio
@@ -216,7 +221,7 @@ async def test_markups_can_force_a_reply(client, force_reply):
     ):
         sent = wire(await markup.write(client))
         assert bool(sent.force_reply) is bool(force_reply)
-        assert wire(await type(markup).read(sent).write(client)) == sent
+        assert same(await type(markup).read(sent).write(client), sent)
 
 
 @pytest.mark.asyncio
@@ -226,14 +231,14 @@ async def test_prepared_keyboard_buttons(client):
     assert await client.save_prepared_keyboard_button(USER_ID, button) == "abc"
     request = client.requests.pop()
     assert isinstance(request, raw.functions.bots.RequestWebViewButton)
-    assert request.user_id == T.InputUser(user_id=USER_ID, access_hash=7)
-    assert request.button == button.write()
+    assert same(request.user_id, T.InputUser(user_id=USER_ID, access_hash=7))
+    assert same(request.button, button.write())
 
     client.responses = [button.write()]
     received = await client.get_prepared_keyboard_button("some_bot", "abc")
     request = client.requests.pop()
     assert isinstance(request, raw.functions.bots.GetRequestedWebViewButton)
-    assert request.bot == T.InputUser(user_id=BOT_ID, access_hash=8) and request.webapp_req_id == "abc"
+    assert same(request.bot, T.InputUser(user_id=BOT_ID, access_hash=8)) and request.webapp_req_id == "abc"
     assert received.request_user.button_id == 7
 
     client.responses = [T.KeyboardButton(text="plain", type=T.ButtonTypeDefault())]
